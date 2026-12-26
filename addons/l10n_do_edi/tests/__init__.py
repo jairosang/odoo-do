@@ -7,3 +7,4 @@ from . import test_printed_invoice
 from . import test_layout_preview
 from . import test_sending
 from . import test_receiving
+from . import test_delivery

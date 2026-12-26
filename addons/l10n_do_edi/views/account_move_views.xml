@@ -34,6 +34,18 @@
                         class="btn-primary"
                         groups="account.group_account_invoice"
                         invisible="not l10n_do_edi_can_retry or l10n_do_edi_environment == 'ecf'"/>
+                <button name="action_l10n_do_edi_deliver"
+                        type="object"
+                        string="Send to Customer's System"
+                        groups="account.group_account_invoice"
+                        confirm="This sends the e-CF, with fiscal validity, to the address that the customer registered with the DGII."
+                        confirm-label="Send"
+                        invisible="not l10n_do_edi_can_deliver or l10n_do_edi_environment != 'ecf'"/>
+                <button name="action_l10n_do_edi_deliver"
+                        type="object"
+                        string="Send to Customer's System (Test)"
+                        groups="account.group_account_invoice"
+                        invisible="not l10n_do_edi_can_deliver or l10n_do_edi_environment == 'ecf'"/>
             </xpath>
             <xpath expr="//header" position="after">
                 <div class="alert alert-warning" role="alert" invisible="not l10n_do_edi_bill_warning">
@@ -94,7 +106,11 @@
                                    decoration-danger="state in ('error', 'rejected')"/>
                             <field name="error"/>
                             <field name="messages"/>
-                            <field name="environment" optional="show"/>
+                            <field name="environment" optional="hide"/>
+                            <field name="delivery_state" optional="show"/>
+                            <field name="delivery_error" optional="show"/>
+                            <field name="receipt_filename" column_invisible="True"/>
+                            <field name="receipt_xml" widget="binary" filename="receipt_filename" optional="hide"/>
                             <field name="track_id" optional="hide"/>
                             <field name="next_try" optional="hide"/>
                             <field name="security_code"/>

@@ -19,6 +19,7 @@ from odoo.addons.l10n_do_edi.tools.dgii_client import (
     DgiiRefused,
     DgiiUnavailable,
 )
+from odoo.addons.l10n_do_edi.tools.exchange import DUPLICATED
 from odoo.addons.l10n_do_edi.tools.printed_invoice import (
     SAMPLE_VALUES,
     get_print_values,
@@ -26,10 +27,11 @@ from odoo.addons.l10n_do_edi.tools.printed_invoice import (
     get_qr_url,
     split_pages,
 )
-from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
+from odoo.addons.l10n_do_edi.tools.taxpayer_client import TaxpayerClient, TaxpayerError, TaxpayerRefused
+from odoo.addons.l10n_do_edi.tools.xml_signer import NS, parse_untrusted, sign_xml, verify_xml
 
 from .ncf_range import TYPES_WITHOUT_EXPIRY
-from .queue import RETRY_DELAYS, get_delay
+from .queue import MAX_WAIT, RETRY_DELAYS, get_delay, get_next_try, process_queue
 from .res_company import ENVIRONMENTS
 
 _logger = logging.getLogger(__name__)
@@ -62,6 +64,13 @@ ISSUED_STATES = ('signed', 'in_process', *VALID_STATES)
 # Without connection, e-CFs can be delivered if the DGII receives them within this time
 CONTINGENCY_PERIOD = timedelta(hours=72)
 CONTINGENCY_WARNING = timedelta(hours=48)
+# Why the system of a customer did not receive an e-CF, according to its receipt
+REFUSAL_REASONS = {
+    '1': "Error de especificación",
+    '2': "Error de firma digital",
+    '3': "Envío duplicado",
+    '4': "RNC comprador no corresponde",
+}
 
 
 @functools.lru_cache(maxsize=None)
@@ -140,6 +149,23 @@ class L10nDoEdiDocument(models.Model):
     offline_since = fields.Datetime(readonly=True, help="First failed connection, while there is no answer")
     deadline_warned = fields.Boolean(readonly=True)
 
+    # Electronic customers must get the file in their own system once the DGII accepts it
+    delivery_state = fields.Selection(
+        string="Customer Delivery",
+        selection=[
+            ('pending', "Pending"),
+            ('delivered', "Delivered"),
+            ('refused', "Refused"),
+            ('not_electronic', "Customer Not Electronic"),
+        ],
+        readonly=True,
+        help="Whether the system of the customer received the e-CF. Customers who are not electronic need the printed invoice")
+    delivery_error = fields.Text(readonly=True)
+    delivery_attempts = fields.Integer(readonly=True)
+    delivery_since = fields.Datetime(readonly=True)
+    delivery_next_try = fields.Datetime(readonly=True, index='btree_not_null')
+    receipt_xml = fields.Binary("Customer Receipt", attachment=True, readonly=True)
+    receipt_filename = fields.Char(readonly=True)
 
     _unique_signed = models.UniqueIndex(
         "(move_id) WHERE state NOT IN ('error', 'rejected')",
@@ -340,6 +366,10 @@ class L10nDoEdiDocument(models.Model):
         })
         if result.state == 'rejected' and self.env.context.get('cron_id'):
             self._notify_user(self.env._("e-CF rejected by the DGII"), self.messages)
+        # Tests are only delivered when the user asks for it
+        if self._get_environment() == 'ecf' and self._can_deliver():
+            self.delivery_state = 'pending'
+            self._schedule_delivery(0)
 
     def _postpone(self, error):
         """Try again later, waiting longer each time."""
@@ -417,6 +447,90 @@ class L10nDoEdiDocument(models.Model):
             ('encf', '=like', f'{prefix}%'),
             ('environment', '=', company.l10n_do_edi_environment),
         ], order='encf desc')
+
+    # -------------------------------------------------------------------------
+    # Delivery to electronic customers
+    # -------------------------------------------------------------------------
+
+    def _can_deliver(self):
+        self.ensure_one()
+        return bool(
+            self.state in VALID_STATES
+            and self.delivery_state != 'delivered'
+            and self._get_environment() in LOOKUP_ENVIRONMENTS  # the others have no directory
+            and self._get_buyer_rnc()
+        )
+
+    def _get_buyer_rnc(self):
+        return etree.fromstring(self.signed_xml.content).findtext('Encabezado/Comprador/RNCComprador')
+
+    def _schedule_delivery(self, minutes):
+        self.delivery_since = self.delivery_since or fields.Datetime.now()
+        self.delivery_next_try = get_next_try(self, minutes, 'l10n_do_edi.cron_deliver')
+
+    @api.model
+    def _cron_deliver(self):
+        domain = [('delivery_state', '=', 'pending'), ('delivery_next_try', '<=', fields.Datetime.now())]
+        process_queue(
+            self.search(domain, order='delivery_next_try'), domain,
+            lambda document: document._deliver(), lambda document: document._schedule_delivery(60))
+
+    def _deliver(self):
+        """Send the e-CF to the system of the customer, whose address is in the directory of the DGII.
+
+        Sending it twice does no harm: the customer answers that it is duplicated.
+        """
+        self.ensure_one()
+        self.delivery_state = 'pending'
+        try:
+            client = self.company_id._l10n_do_edi_get_client(self._get_environment())
+            addresses = client.find_taxpayer(self._get_buyer_rnc())
+            if not addresses:
+                return self._end_delivery('not_electronic')
+            receipt = TaxpayerClient(addresses, client.sign).send_ecf(self.filename, self.signed_xml.content)
+            return self._read_receipt(receipt)
+        except TaxpayerRefused as error:
+            self._end_delivery('refused', str(error))
+        except TaxpayerError as error:
+            self._postpone_delivery(self.env._("The system of the customer could not be used (%s).", error))
+        except DgiiError as error:
+            self._postpone_delivery(self.env._("The directory of the DGII could not be used (%s).", error))
+        except UserError as error:
+            self._postpone_delivery(str(error))
+
+    def _read_receipt(self, receipt):
+        try:
+            root = parse_untrusted(receipt)
+            state = (root.findtext('DetalleAcusedeRecibo/Estado') or '').strip()
+            if (
+                root.tag != 'ARECF' or state not in ('0', '1')
+                or (root.findtext('DetalleAcusedeRecibo/eNCF') or '').strip() != self.encf
+            ):
+                raise ValueError('ARECF')
+        except ValueError as error:
+            raise TaxpayerError(error) from error
+        filename = f'{self._get_buyer_rnc()}{self.encf}_acuse.xml'
+        self.write({'receipt_xml': BinaryBytes(receipt, filename=filename), 'receipt_filename': filename})
+        reason = (root.findtext('DetalleAcusedeRecibo/CodigoMotivoNoRecibido') or '').strip()
+        if state == '1' and reason != DUPLICATED:  # a duplicate means that an earlier receipt was lost
+            return self._end_delivery('refused', REFUSAL_REASONS.get(reason, reason))
+        return self._end_delivery(
+            'delivered', not verify_xml(receipt) and self.env._("The signature of the customer's receipt is not valid."))
+
+    def _end_delivery(self, state, error=False):
+        self.write({
+            'delivery_state': state, 'delivery_error': error, 'delivery_next_try': False, 'delivery_attempts': 0,
+            'delivery_since': False})
+        if state == 'refused' and self.env.context.get('cron_id'):
+            self._notify_user(self.env._("e-CF not received by the customer"), error)
+
+    def _postpone_delivery(self, error):
+        self.write({'delivery_error': error, 'delivery_attempts': self.delivery_attempts + 1})
+        if fields.Datetime.now() - (self.delivery_since or fields.Datetime.now()) > MAX_WAIT:
+            self.delivery_next_try = False
+            self._notify_user(self.env._("e-CF not received by the customer"), error)
+        else:
+            self._schedule_delivery(get_delay(self.delivery_attempts))
 
     # -------------------------------------------------------------------------
     # Printed invoice
