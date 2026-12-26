@@ -31,8 +31,13 @@ class TestViews(L10nDoEdiCommon, HttpCase):
     def test_invoice_form(self):
         move = self._invoice(post=False).with_user(self.user)
         arch = etree.fromstring(move.get_view(self.env.ref('account.view_move_form').id, 'form')['arch'])
-        self.assertTrue(arch.xpath("//button[@name='action_l10n_do_edi_send']"))
-        self.assertTrue(arch.xpath("//button[@name='action_l10n_do_edi_retry']"))
+        for name in ('action_l10n_do_edi_send', 'action_l10n_do_edi_retry'):
+            production, test = arch.xpath(f"//button[@name='{name}']")
+            self.assertIn('PRODUCTION', production.get('confirm'))
+            self.assertIn("l10n_do_edi_environment != 'ecf'", production.get('invisible'))
+            self.assertFalse(test.get('confirm'))
+            self.assertIn("l10n_do_edi_environment == 'ecf'", test.get('invisible'))
+            self.assertIn('(Test)', test.get('string'))
         self.assertTrue(arch.xpath("//page[@id='l10n_do_edi_tab']"))
 
         self.assertFalse(self._button_is_visible(move))

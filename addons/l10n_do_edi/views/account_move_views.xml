@@ -11,13 +11,29 @@
                         string="Send to DGII"
                         class="btn-primary"
                         groups="account.group_account_invoice"
-                        invisible="not l10n_do_edi_can_send"/>
+                        confirm="This sends the invoice to the PRODUCTION environment of the DGII, with fiscal validity. Once accepted, it can only be corrected with a credit or debit note."
+                        confirm-label="Send to DGII"
+                        invisible="not l10n_do_edi_can_send or l10n_do_edi_environment != 'ecf'"/>
+                <button name="action_l10n_do_edi_send"
+                        type="object"
+                        string="Send to DGII (Test)"
+                        class="btn-primary"
+                        groups="account.group_account_invoice"
+                        invisible="not l10n_do_edi_can_send or l10n_do_edi_environment == 'ecf'"/>
                 <button name="action_l10n_do_edi_retry"
                         type="object"
                         string="Retry Now"
                         class="btn-primary"
                         groups="account.group_account_invoice"
-                        invisible="not l10n_do_edi_can_retry"/>
+                        confirm="This contacts the PRODUCTION environment of the DGII, and sends the invoice with fiscal validity if it was not received. Once accepted, it can only be corrected with a credit or debit note."
+                        confirm-label="Retry Now"
+                        invisible="not l10n_do_edi_can_retry or l10n_do_edi_environment != 'ecf'"/>
+                <button name="action_l10n_do_edi_retry"
+                        type="object"
+                        string="Retry Now (Test)"
+                        class="btn-primary"
+                        groups="account.group_account_invoice"
+                        invisible="not l10n_do_edi_can_retry or l10n_do_edi_environment == 'ecf'"/>
             </xpath>
             <xpath expr="//header" position="after">
                 <div class="alert alert-danger" role="alert" invisible="l10n_do_edi_state not in ('error', 'rejected')">
