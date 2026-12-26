@@ -1,0 +1,125 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- "Representación Impresa" of the DGII. Its texts are in Spanish whatever the language of the customer.
+         The PDF engine repeats the header and the footer on every page. -->
+    <template id="report_ecf_document">
+        <t t-set="ecf" t-value="o._l10n_do_edi_get_print_values()"/>
+        <t t-set="company" t-value="o.company_id.sudo()"/>
+        <t t-call="l10n_do_edi.ecf_layout"/>
+    </template>
+
+    <!-- `company` is the wizard here: it has the logo and the color being chosen -->
+    <template id="report_ecf_preview">
+        <t t-call="web.html_preview_container">
+            <t t-call="l10n_do_edi.ecf_layout"/>
+        </t>
+    </template>
+
+    <template id="ecf_layout">
+        <t t-set="color" t-value="company.primary_color or '#1f4e79'"/>
+
+        <div class="header" t-translation="off">
+            <div style="padding: 4mm 10mm 0 10mm; font-size: 10pt; line-height: 1.35;">
+                <table style="width: 100%; border: 0;"><tbody style="border: 0;">
+                    <tr style="border: 0;">
+                        <td style="width: 58%; vertical-align: bottom; border: 0;">
+                            <img t-if="company.logo" t-att-src="image_data_uri(company.logo)"
+                                 style="max-height: 13mm; max-width: 60mm;" alt="Logo"/>
+                            <div t-attf-style="font-size: 12pt; font-weight: bold; color: #{color};" t-out="ecf['issuer_name']"/>
+                            <div>RNC <t t-out="ecf['issuer_rnc']"/></div>
+                            <div>Dirección: <t t-out="ecf['issuer_address']"/></div>
+                            <div><strong>Fecha Emisión:</strong> <t t-out="ecf['issue_date']"/></div>
+                        </td>
+                        <td style="width: 42%; text-align: right; vertical-align: bottom; border: 0;">
+                            <div t-attf-style="font-size: 12pt; font-weight: bold; color: #{color};" t-out="ecf['title']"/>
+                            <div><strong>e-NCF:</strong> <t t-out="ecf['encf']"/></div>
+                            <div t-if="ecf['expiry_date']"><strong>Fecha Vencimiento:</strong> <t t-out="ecf['expiry_date']"/></div>
+                            <t t-if="ecf['modified_ncf']">
+                                <div><strong>NCF Modificado:</strong> <t t-out="ecf['modified_ncf']"/></div>
+                                <div><strong t-out="ecf['modification']"/></div>
+                            </t>
+                        </td>
+                    </tr>
+                </tbody></table>
+            </div>
+        </div>
+
+        <div class="article" t-att-data-oe-model="o and o._name" t-att-data-oe-id="o and o.id" t-translation="off">
+            <t t-foreach="ecf['pages']" t-as="page">
+                <div class="page o_ecf_page"
+                     t-attf-style="padding: 0 10mm; font-size: 9pt; line-height: 1.35; #{'page-break-before: always;' if page_index else ''}">
+                    <div t-attf-style="border-top: 0.5mm solid #{color}; border-bottom: 0.5mm solid #{color}; padding: 2mm 0; margin-bottom: 4mm; font-size: 10pt;">
+                        <div t-if="ecf['buyer_name']"><strong>Razón Social Cliente:</strong> <t t-out="ecf['buyer_name']"/></div>
+                        <div t-if="ecf['buyer_rnc']"><strong>RNC Cliente:</strong> <t t-out="ecf['buyer_rnc']"/></div>
+                        <div t-if="ecf['buyer_foreign_id']"><strong>Identificador Extranjero:</strong> <t t-out="ecf['buyer_foreign_id']"/></div>
+                        <div t-if="ecf['due_date']"><strong>Fecha Límite de Pago:</strong> <t t-out="ecf['due_date']"/></div>
+                    </div>
+                    <table style="width: 100%; table-layout: fixed; border-collapse: collapse;">
+                        <t t-set="cell" t-value="'border: 1px solid #aaa; padding: 1mm 1.5mm; vertical-align: top;'"/>
+                        <t t-set="number" t-value="cell + ' text-align: right; white-space: nowrap;'"/>
+                        <thead>
+                            <tr style="background-color: #e3e3e3; text-align: center; font-weight: bold;">
+                                <td t-attf-style="#{cell} width: 11%;">Cantidad</td>
+                                <td t-att-style="cell">Descripción</td>
+                                <td t-attf-style="#{cell} width: 14%;">Precio</td>
+                                <td t-if="ecf['has_discount']" t-attf-style="#{cell} width: 13%;">Descuento</td>
+                                <td t-attf-style="#{cell} width: 13%;">ITBIS</td>
+                                <td t-attf-style="#{cell} width: 15%;">Valor</td>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <tr t-foreach="page['lines']" t-as="line" class="o_ecf_line" style="page-break-inside: avoid;">
+                                <td t-att-style="number" t-out="line['quantity']"/>
+                                <td t-attf-style="#{cell} word-wrap: break-word;">
+                                    <strong t-if="line['is_exempt']">E </strong>
+                                    <span t-out="line['name']"/>
+                                    <div t-if="line['detail']" style="font-size: 7.5pt; color: #444;" t-out="line['detail']"/>
+                                </td>
+                                <td t-att-style="number" t-out="line['price']"/>
+                                <td t-if="ecf['has_discount']" t-att-style="number"><t t-out="line['discount'] or ''"/></td>
+                                <td t-att-style="number"><t t-out="line['itbis'] or ''"/></td>
+                                <td t-att-style="number" t-out="line['amount']"/>
+                            </tr>
+                        </tbody>
+                    </table>
+                    <table t-attf-style="width: 100%; margin-top: 4mm; border: 0; border-top: 0.5mm solid #{color}; page-break-inside: avoid;"><tbody style="border: 0;">
+                        <tr style="border: 0;">
+                            <td style="width: 50%; vertical-align: top; padding-top: 3mm; border: 0;">
+                                <!-- At least 22 x 22 mm, 3 mm of margin and 2 cm from the edge of the paper -->
+                                <img class="o_ecf_qr" t-att-src="ecf['qr_image']" style="width: 32mm; height: 32mm; margin: 1mm 4mm 4mm 4mm;" alt="Código QR"/>
+                                <div>Código de Seguridad: <t t-out="ecf['security_code']"/></div>
+                                <div>Fecha Firma: <t t-out="ecf['signed_on']"/></div>
+                            </td>
+                            <td style="width: 50%; vertical-align: top; padding-top: 3mm; border: 0;">
+                                <table style="width: 100%; border: 0;"><tbody style="border: 0;">
+                                    <t t-foreach="page['totals']" t-as="total">
+                                        <tr t-if="total[1] is not None" style="border: 0;">
+                                            <td style="text-align: right; font-weight: bold; padding: 0.5mm 2mm; border: 0;"><t t-out="total[0]"/>:</td>
+                                            <td style="width: 38%; text-align: right; border: 1px solid #aaa; padding: 0.5mm 1.5mm;" t-out="total[1]"/>
+                                        </tr>
+                                    </t>
+                                </tbody></table>
+                                <div t-if="len(ecf['pages']) &gt; 1" style="text-align: right; padding-top: 2mm;">
+                                    Página No. <t t-out="page_index + 1"/> de <t t-out="len(ecf['pages'])"/>
+                                </div>
+                            </td>
+                        </tr>
+                    </tbody></table>
+                </div>
+            </t>
+        </div>
+
+        <div class="footer" t-translation="off">
+            <div style="padding: 0 10mm; font-size: 9pt; text-align: center;">
+                <strong t-if="ecf['is_test']" style="color: #b00020;">Documento de prueba, sin validez fiscal</strong>
+            </div>
+        </div>
+    </template>
+
+    <template id="report_invoice" inherit_id="account.report_invoice">
+        <xpath expr="//t[@t-call='account.report_invoice_document']" position="after">
+            <t t-if="o._get_name_invoice_report() == 'l10n_do_edi.report_ecf_document'"
+               t-call="l10n_do_edi.report_ecf_document"/>
+        </xpath>
+    </template>
+</odoo>

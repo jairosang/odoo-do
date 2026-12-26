@@ -3,3 +3,4 @@ from . import test_xml_signer
 from . import test_ecf
 from . import test_views
 from . import test_ecf_types
+from . import test_printed_invoice

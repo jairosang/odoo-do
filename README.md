@@ -12,8 +12,8 @@ Módulo de Odoo 20 para la facturación electrónica en la República Dominicana
 - [x] Generar el XML del comprobante fiscal electrónico (e-CF) tipo 31 a partir de una factura publicada y validarlo con el esquema oficial.
 - [x] Firmar el XML con el certificado digital (`.p12` / `.pfx`).
 - [x] Facturas de consumo (32) con su resumen (RFCE) si son menores a RD$250,000, notas de débito (33) y notas de crédito (34).
+- [x] Representación impresa con código QR, según los modelos de la DGII.
 - [ ] Autenticarse en los servicios web de la DGII, enviar el e-CF firmado y registrar la respuesta en la factura (aceptado, aceptado condicional o rechazado).
-- [ ] Representación impresa con código QR.
 - [ ] Recibir e-CF de proveedores y aprobaciones comerciales mediante servicios web públicos, un requisito para certificarse.
 - [ ] Certificarse como emisor electrónico ante la DGII.
 
@@ -53,7 +53,8 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 2. Completa el RNC y la dirección de tu empresa, y activa **Usar documentos** en el diario de ventas.
 3. En **Facturación > Configuración > Ajustes**, sección *Dominican Electronic Invoicing (e-CF)*, agrega el certificado y los rangos de e-NCF.
 4. Publica una factura en DOP y pulsa **Generate e-CF**. El XML firmado queda en la pestaña **e-CF**.
-5. Para corregir una factura ya firmada, usa los botones **Credit Note** o **Debit Note** de esa factura.
+5. Usa **Print** o **Send**: el PDF sigue el formato de la DGII e incluye el código QR.
+6. Para corregir una factura ya firmada, usa los botones **Credit Note** o **Debit Note** de esa factura.
 
 ### Reglas que aplica el módulo
 
@@ -61,6 +62,9 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 - **Resumen:** las facturas de consumo menores a RD$250,000 generan dos archivos firmados. La DGII recibe solo el resumen; la factura completa debe conservarse 10 años.
 - **Notas:** el documento original debe estar firmado, y las notas de crédito no pueden sumar más que su total.
 - **Notas de crédito después de 30 días:** no se pueden publicar si incluyen ITBIS, porque la DGII no permite devolverlo. Consulta con tu contador cómo emitirlas.
+- **PDF:** una factura publicada no se puede imprimir ni enviar hasta que esté firmada. El PDF toma sus datos del XML firmado. Los que se firman en el ambiente `testecf` indican que no tienen validez fiscal.
+- **Diseño del documento:** la vista previa de Odoo muestra el formato de la DGII. Solo cambian el logo, el color principal, la fuente y el tamaño del papel; las demás opciones no afectan a los e-CF.
+- **Varias páginas:** la división en páginas se decide al firmar, porque la DGII exige incluirla en el XML.
 
 Todavía no se admiten otras monedas, propina legal, ISC, retenciones ni notas sobre comprobantes en papel (B01, B02).
 

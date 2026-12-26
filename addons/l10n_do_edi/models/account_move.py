@@ -246,3 +246,18 @@ class AccountMove(models.Model):
 
     def _is_draft_disabled(self):
         return super()._is_draft_disabled() or self.l10n_do_edi_state == 'signed'
+
+    # -------------------------------------------------------------------------
+    # Printed invoice
+    # -------------------------------------------------------------------------
+
+    def _get_name_invoice_report(self):
+        self.ensure_one()
+        if self.l10n_do_edi_state == 'signed':
+            return 'l10n_do_edi.report_ecf_document'
+        return super()._get_name_invoice_report()
+
+    def _l10n_do_edi_get_print_values(self):
+        self.ensure_one()
+        # Customers print their invoices from the portal, without access to the e-CF documents
+        return self.sudo().l10n_do_edi_document_ids.filtered(lambda d: d.state == 'signed')._get_print_values()

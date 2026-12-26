@@ -10,6 +10,7 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools import BinaryBytes, cleanup_xml_node, file_open
 
+from odoo.addons.l10n_do_edi.tools.printed_invoice import get_print_values, get_qr_image, get_qr_url, split_pages
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
 
 from .ncf_range import TYPES_WITHOUT_EXPIRY
@@ -89,6 +90,8 @@ class L10nDoEdiDocument(models.Model):
         help="Sent to the DGII instead of the e-CF, for consumer invoices under RD$250,000")
     summary_filename = fields.Char(readonly=True)
     signed_on = fields.Datetime(readonly=True)
+    environment = fields.Char(readonly=True, help="Environment of the DGII when signing, part of the QR code")
+    line_itbis = fields.Json(readonly=True, help="ITBIS of each line, printed on the invoice but not part of the XML")
     security_code = fields.Char(readonly=True, help="First 6 characters of the signature, shown on the printed invoice")
 
     _unique_signed = models.UniqueIndex(
@@ -124,6 +127,8 @@ class L10nDoEdiDocument(models.Model):
             'filename': filename,
             'signed_on': signed_on.astimezone(ZoneInfo('UTC')).replace(tzinfo=None),
             'security_code': security_code,
+            'environment': move.company_id.l10n_do_edi_environment,
+            'line_itbis': [line['itbis'] for line in values['lines']],
         }
         if code == '32' and move.amount_total < CONSUMER_THRESHOLD:
             values['security_code'] = security_code
@@ -163,6 +168,28 @@ class L10nDoEdiDocument(models.Model):
                 "The e-CF does not follow the DGII format:\n%s",
                 '\n'.join(error.message for error in schema.error_log),
             ))
+
+    # -------------------------------------------------------------------------
+    # Printed invoice
+    # -------------------------------------------------------------------------
+
+    def _get_environment(self):
+        # Documents signed by the first versions of this module did not store it
+        return self.environment or self.company_id.l10n_do_edi_environment
+
+    def _get_qr_url(self):
+        self.ensure_one()
+        return get_qr_url(
+            self.signed_xml.content, self._get_environment(), self.security_code, is_summary=bool(self.summary_xml))
+
+    def _get_print_values(self):
+        self.ensure_one()
+        return {
+            **get_print_values(self.signed_xml.content, self.line_itbis),
+            'qr_image': get_qr_image(self._get_qr_url()),
+            'security_code': self.security_code,
+            'is_test': self._get_environment() == 'testecf',
+        }
 
     # -------------------------------------------------------------------------
     # Values of the XML
@@ -206,6 +233,7 @@ class L10nDoEdiDocument(models.Model):
             'buyer': self._get_buyer(move),
             'lines': lines,
             'totals': totals,
+            'pages': self._get_pages(lines),
             'reference': {
                 'encf': origin.l10n_do_edi_encf,
                 'date': _date(origin.invoice_date),
@@ -213,6 +241,17 @@ class L10nDoEdiDocument(models.Model):
                 'reason': _text(move.l10n_do_edi_modification_reason, 90),
             } if origin else None,
         })
+
+    @api.model
+    def _get_pages(self, lines):
+        """Pages of the printed invoice, reported only when there are several."""
+        ranges = split_pages([(line['name'], line['description']) for line in lines])
+        if len(ranges) == 1:
+            return []
+        return [
+            {'number': number, 'first': first, 'last': last, **self._get_totals(lines[first - 1:last])}
+            for number, (first, last) in enumerate(ranges, start=1)
+        ]
 
     @api.model
     def _get_buyer(self, move):
@@ -258,7 +297,7 @@ class L10nDoEdiDocument(models.Model):
 
     @api.model
     def _get_address(self, partner):
-        return _text(', '.join(filter(None, [partner.street, partner.street2, partner.city])), 100)
+        return _text(', '.join(filter(None, [partner.street, partner.street2, partner.city, partner.state_id.name])), 100)
 
     @api.model
     def _get_itbis_type(self, base_line, itbis_types):
@@ -293,7 +332,6 @@ class L10nDoEdiDocument(models.Model):
         }
 
         lines = []
-        base_by_type, itbis_by_type = {}, {}
         for number, base_line in enumerate(base_lines, start=1):
             record = base_line['record']
             tax_details = base_line['tax_details']
@@ -322,15 +360,28 @@ class L10nDoEdiDocument(models.Model):
                 'quantity': quantity,
                 'price_unit': _amount(gross / float(quantity), 4),
                 'discount': discount or None,
+                'itbis': sum((_amount(data['tax_amount']) for data in tax_details['taxes_data']), Decimal(0)),
                 'amount': net,
             })
-            base_by_type[itbis_type] = base_by_type.get(itbis_type, Decimal(0)) + net
-            itbis = sum(_amount(data['tax_amount']) for data in tax_details['taxes_data'])
-            itbis_by_type[itbis_type] = itbis_by_type.get(itbis_type, Decimal(0)) + itbis
 
+        totals = self._get_totals(lines)
+        if totals['total'] != _amount(move.amount_total) or totals['itbis'] != _amount(move.amount_tax):
+            raise UserError(self.env._(
+                "The total of the e-CF (%(ecf)s) does not match the invoice (%(invoice)s).",
+                ecf=totals['total'], invoice=_amount(move.amount_total),
+            ))
+        return lines, totals
+
+    @api.model
+    def _get_totals(self, lines):
+        base_by_type, itbis_by_type = {}, {}
+        for line in lines:
+            itbis_type = line['itbis_type']
+            base_by_type[itbis_type] = base_by_type.get(itbis_type, Decimal(0)) + line['amount']
+            itbis_by_type[itbis_type] = itbis_by_type.get(itbis_type, Decimal(0)) + line['itbis']
         exempt = base_by_type.pop(EXEMPT, None)
         itbis_by_type.pop(EXEMPT, None)
-        totals = {
+        return {
             'has_itbis': bool(base_by_type),
             'base': sum(base_by_type.values()),
             'base_by_type': base_by_type,
@@ -339,9 +390,3 @@ class L10nDoEdiDocument(models.Model):
             'exempt': exempt,
             'total': sum(base_by_type.values()) + sum(itbis_by_type.values()) + (exempt or 0),
         }
-        if totals['total'] != _amount(move.amount_total) or totals['itbis'] != _amount(move.amount_tax):
-            raise UserError(self.env._(
-                "The total of the e-CF (%(ecf)s) does not match the invoice (%(invoice)s).",
-                ecf=totals['total'], invoice=_amount(move.amount_total),
-            ))
-        return lines, totals

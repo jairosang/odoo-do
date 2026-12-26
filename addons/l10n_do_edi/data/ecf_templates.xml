@@ -14,6 +14,7 @@
                     <TipoIngresos>01</TipoIngresos>
                     <TipoPago t-out="payment_type"/>
                     <FechaLimitePago t-out="payment_due_date"/>
+                    <TotalPaginas t-out="len(pages) or None"/>
                 </IdDoc>
                 <Emisor>
                     <RNCEmisor t-out="issuer['rnc']"/>
@@ -68,6 +69,27 @@
                     <MontoItem t-out="line['amount']"/>
                 </Item>
             </DetallesItems>
+            <Paginacion t-if="pages">
+                <Pagina t-foreach="pages" t-as="page">
+                    <PaginaNo t-out="page['number']"/>
+                    <NoLineaDesde t-out="page['first']"/>
+                    <NoLineaHasta t-out="page['last']"/>
+                    <t t-if="page['base_by_type']">
+                        <SubtotalMontoGravadoPagina t-out="page['base']"/>
+                        <SubtotalMontoGravado1Pagina t-out="page['base_by_type'].get(1)"/>
+                        <SubtotalMontoGravado2Pagina t-out="page['base_by_type'].get(2)"/>
+                        <SubtotalMontoGravado3Pagina t-out="page['base_by_type'].get(3)"/>
+                    </t>
+                    <SubtotalExentoPagina t-out="page['exempt']"/>
+                    <t t-if="page['base_by_type']">
+                        <SubtotalItbisPagina t-out="page['itbis']"/>
+                        <SubtotalItbis1Pagina t-out="page['itbis_by_type'].get(1)"/>
+                        <SubtotalItbis2Pagina t-out="page['itbis_by_type'].get(2)"/>
+                        <SubtotalItbis3Pagina t-out="page['itbis_by_type'].get(3)"/>
+                    </t>
+                    <MontoSubtotalPagina t-out="page['total']"/>
+                </Pagina>
+            </Paginacion>
             <InformacionReferencia t-if="reference">
                 <NCFModificado t-out="reference['encf']"/>
                 <FechaNCFModificado t-out="reference['date']"/>
