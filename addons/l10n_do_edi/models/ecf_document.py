@@ -10,7 +10,13 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools import BinaryBytes, cleanup_xml_node, file_open
 
-from odoo.addons.l10n_do_edi.tools.printed_invoice import get_print_values, get_qr_image, get_qr_url, split_pages
+from odoo.addons.l10n_do_edi.tools.printed_invoice import (
+    SAMPLE_VALUES,
+    get_print_values,
+    get_qr_image,
+    get_qr_url,
+    split_pages,
+)
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
 
 from .ncf_range import TYPES_WITHOUT_EXPIRY
@@ -189,6 +195,19 @@ class L10nDoEdiDocument(models.Model):
             'qr_image': get_qr_image(self._get_qr_url()),
             'security_code': self.security_code,
             'is_test': self._get_environment() == 'testecf',
+        }
+
+    @api.model
+    def _get_sample_print_values(self, company):
+        """Values for the preview of the document layout, when there is no signed invoice to show."""
+        environment = company.l10n_do_edi_environment
+        return {
+            **SAMPLE_VALUES,
+            'issuer_name': company.name,
+            'issuer_rnc': company.vat or '000000000',
+            'issuer_address': self._get_address(company.partner_id) or '',
+            'qr_image': get_qr_image(f'https://ecf.dgii.gov.do/{environment}/consultatimbre'),
+            'is_test': environment == 'testecf',
         }
 
     # -------------------------------------------------------------------------
