@@ -12,6 +12,8 @@ TITLES = {
     '32': 'Factura de Consumo Electrónica',
     '33': 'Nota de Débito Electrónica',
     '34': 'Nota de Crédito Electrónica',
+    '41': 'Compras Electrónico',
+    '43': 'Gastos Menores Electrónico',
 }
 MODIFICATIONS = {
     '1': 'Anula el NCF modificado',
@@ -140,6 +142,8 @@ def get_print_values(content, line_itbis=None):
         ('Subtotal Exento', _money(text('MontoExento'))),
         ('Total ITBIS', _money(text('TotalITBIS'))),
         ('Total', _money(text('Totales/MontoTotal'))),
+        ('ITBIS Retenido', _money(text('TotalITBISRetenido'))),
+        ('ISR Retenido', _money(text('TotalISRRetencion'))),
     ]
 
     return {

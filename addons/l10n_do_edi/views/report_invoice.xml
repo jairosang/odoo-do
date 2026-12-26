@@ -48,7 +48,8 @@
             <t t-foreach="ecf['pages']" t-as="page">
                 <div class="page o_ecf_page"
                      t-attf-style="padding: 0 10mm; font-size: 9pt; line-height: 1.35; #{'page-break-before: always;' if page_index else ''}">
-                    <div t-attf-style="border-top: 0.5mm solid #{color}; border-bottom: 0.5mm solid #{color}; padding: 2mm 0; margin-bottom: 4mm; font-size: 10pt;">
+                    <div t-if="ecf['buyer_name'] or ecf['buyer_rnc'] or ecf['buyer_foreign_id'] or ecf['due_date']"
+                         t-attf-style="border-top: 0.5mm solid #{color}; border-bottom: 0.5mm solid #{color}; padding: 2mm 0; margin-bottom: 4mm; font-size: 10pt;">
                         <div t-if="ecf['buyer_name']"><strong>Razón Social Cliente:</strong> <t t-out="ecf['buyer_name']"/></div>
                         <div t-if="ecf['buyer_rnc']"><strong>RNC Cliente:</strong> <t t-out="ecf['buyer_rnc']"/></div>
                         <div t-if="ecf['buyer_foreign_id']"><strong>Identificador Extranjero:</strong> <t t-out="ecf['buyer_foreign_id']"/></div>

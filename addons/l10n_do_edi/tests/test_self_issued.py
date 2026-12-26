@@ -6,6 +6,7 @@ from odoo.exceptions import UserError
 from odoo.tests import Form, tagged
 from odoo.tools import mute_logger
 
+from odoo.addons.l10n_do_edi.tools.printed_invoice import get_print_values
 
 from . import fake_dgii
 from .common import EcfCase
@@ -237,6 +238,18 @@ class TestSelfIssued(EcfCase):
         self.assertFalse(note.l10n_do_edi_encf)
 
     # ---- Printing ----
+
+    def test_print(self):
+        for bill, title in ((self._bill_41(), 'Compras Electrónico'), (self._bill_43(), 'Gastos Menores Electrónico')):
+            with self.assertRaisesRegex(UserError, "accepted the e-CF"):
+                self.env['ir.actions.report']._pre_render_qweb_pdf('account.account_invoices', bill.ids)
+            self._generate(bill)
+            html = self.env['ir.actions.report']._render_qweb_html('account.account_invoices', bill.ids)[0].decode()
+            self.assertIn(title, html)
+            self.assertEqual('RNC Cliente' in html, bill.l10n_latam_document_type_id == self.doc_41)
+            self.assertEqual('ITBIS Retenido' in html, bill.l10n_latam_document_type_id == self.doc_41)
+        content = self._last_document(self.env['account.move'].search([('l10n_do_edi_state', '=', 'accepted')], limit=1))
+        self.assertTrue(get_print_values(content.signed_xml.content)['pages'])
 
     def test_simulation(self):
         self.company.l10n_do_edi_environment = 'certecf'
