@@ -6,6 +6,7 @@ from odoo.exceptions import UserError
 from odoo.tools import SQL
 
 from .ecf_document import CONTINGENCY_PERIOD, ISSUED_STATES, STATES, VALID_STATES
+from .res_company import ENVIRONMENTS
 
 # Document types whose XML can be generated. The others are only numbered.
 SUPPORTED_TYPES = ('31', '32', '33', '34')
@@ -42,6 +43,9 @@ class AccountMove(models.Model):
         help="Last moment for the DGII to receive an e-CF delivered without connection")
     l10n_do_edi_can_send = fields.Boolean(compute='_compute_l10n_do_edi_can_send')
     l10n_do_edi_can_retry = fields.Boolean(compute='_compute_l10n_do_edi_can_send')
+    l10n_do_edi_environment = fields.Selection(
+        string="DGII Environment", selection=ENVIRONMENTS, compute='_compute_l10n_do_edi_environment',
+        help="Where the e-CF is sent: the one of the company until it is signed, which cannot be changed later")
     l10n_do_edi_is_note = fields.Boolean(compute='_compute_l10n_do_edi_is_note')
     l10n_do_edi_modification_code = fields.Selection(
         string="Correction Type",
@@ -102,6 +106,17 @@ class AccountMove(models.Model):
             move.l10n_do_edi_error = document.error or document.messages
             is_contingency = document.state == 'signed' and document.offline_since
             move.l10n_do_edi_deadline = is_contingency and document.signed_on + CONTINGENCY_PERIOD
+
+    @api.depends('l10n_do_edi_state', 'l10n_do_edi_document_ids.environment', 'company_id.l10n_do_edi_environment',
+                 'l10n_latam_document_type_id', 'journal_id', 'move_type')
+    def _compute_l10n_do_edi_environment(self):
+        for move in self:
+            document = move.sudo()._l10n_do_edi_get_document()
+            if move.l10n_do_edi_state in ISSUED_STATES:
+                move.l10n_do_edi_environment = document._get_environment()
+            else:
+                move.l10n_do_edi_environment = (
+                    move._l10n_do_edi_has_encf() and move.company_id.sudo().l10n_do_edi_environment)
 
     @api.depends('state', 'l10n_do_edi_state', 'l10n_do_edi_encf', 'l10n_do_edi_document_ids.next_try',
                  'l10n_do_edi_document_ids.attempts', 'l10n_do_edi_document_ids.maybe_sent')

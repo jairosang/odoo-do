@@ -43,11 +43,20 @@
                     <field name="l10n_do_edi_error" class="d-inline"/>
                 </div>
             </xpath>
+            <xpath expr="//group[@id='header_right_group']" position="inside">
+                <field name="l10n_do_edi_environment" invisible="not l10n_do_edi_environment"/>
+                <field name="l10n_do_edi_state"
+                       string="DGII Status"
+                       widget="badge"
+                       invisible="not l10n_do_edi_state"
+                       decoration-success="l10n_do_edi_state in ('accepted', 'conditional')"
+                       decoration-warning="l10n_do_edi_state in ('signed', 'in_process')"
+                       decoration-danger="l10n_do_edi_state in ('error', 'rejected')"/>
+            </xpath>
             <xpath expr="//notebook" position="inside">
                 <page id="l10n_do_edi_tab" string="e-CF" invisible="not l10n_do_edi_encf and not l10n_do_edi_is_note">
                     <group>
                         <field name="l10n_do_edi_encf"/>
-                        <field name="l10n_do_edi_state" invisible="not l10n_do_edi_state"/>
                         <field name="l10n_do_edi_is_note" invisible="1"/>
                         <field name="l10n_do_edi_modification_code"
                                invisible="not l10n_do_edi_is_note"
@@ -66,6 +75,7 @@
                                    decoration-danger="state in ('error', 'rejected')"/>
                             <field name="error"/>
                             <field name="messages"/>
+                            <field name="environment" optional="show"/>
                             <field name="track_id" optional="hide"/>
                             <field name="next_try" optional="hide"/>
                             <field name="security_code"/>

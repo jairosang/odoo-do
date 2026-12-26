@@ -343,6 +343,16 @@ class TestSending(EcfCase):
         self.assertEqual(move.l10n_do_edi_state, 'accepted')
         self.assertEqual(len(move.l10n_do_edi_document_ids), 1)
 
+    def test_unknown_environment_is_never_production(self):
+        """The first versions of the module did not store it."""
+        move = self._invoice()
+        self.env['l10n_do_edi.document']._generate(move).environment = False
+        self.company.l10n_do_edi_environment = 'ecf'
+        self.assertEqual(move.l10n_do_edi_environment, 'testecf')
+        self._send(move)
+        self.assertTrue(self.dgii.requests)
+        self.assertTrue(all(path.startswith('/testecf/') for path in self.dgii.requests))
+
     def test_retry_is_only_offered_after_an_attempt(self):
         self.dgii.fail(SEED, requests.ConnectTimeout())
         move = self._invoice()
@@ -352,6 +362,17 @@ class TestSending(EcfCase):
         move.action_l10n_do_edi_retry()
         self.assertEqual(move.l10n_do_edi_state, 'accepted')
         self.assertEqual((move.l10n_do_edi_can_send, move.l10n_do_edi_can_retry), (False, False))
+
+    def test_environment_shown(self):
+        """The one where the button would send: of the signature once signed, of the company before."""
+        self.dgii.fail(SEED, requests.ConnectTimeout())
+        signed, _document = self._send()
+        unsent = self._invoice()
+        self.company.l10n_do_edi_environment = 'ecf'
+        self.assertEqual(signed.l10n_do_edi_environment, 'testecf')
+        self.assertEqual(unsent.l10n_do_edi_environment, 'ecf')
+        self.assertFalse(self._invoice(move_type='entry', invoice_line_ids=[], post=False,
+                                       journal_id=self.company_data['default_journal_misc'].id).l10n_do_edi_environment)
 
     # ---- Connection test ----
 
