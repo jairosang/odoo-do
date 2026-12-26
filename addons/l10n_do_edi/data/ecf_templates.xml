@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- Order of the tags as in data/xsd/ecf_31.xsd. Empty tags are removed after rendering. -->
-    <template id="ecf_31">
+    <!-- Order of the tags as in data/xsd. Empty tags are removed after rendering. -->
+    <template id="ecf">
         <ECF>
             <Encabezado>
                 <Version>1.0</Version>
@@ -22,6 +22,7 @@
                 </Emisor>
                 <Comprador>
                     <RNCComprador t-out="buyer['rnc']"/>
+                    <IdentificadorExtranjero t-out="buyer['foreign_id']"/>
                     <RazonSocialComprador t-out="buyer['name']"/>
                     <DireccionComprador t-out="buyer['address']"/>
                 </Comprador>
@@ -68,5 +69,47 @@
             </DetallesItems>
             <FechaHoraFirma t-out="FechaHoraFirma"/>
         </ECF>
+    </template>
+
+    <!-- What the DGII receives instead of the consumer invoices under RD$250,000 -->
+    <template id="rfce">
+        <RFCE>
+            <Encabezado>
+                <Version>1.0</Version>
+                <IdDoc>
+                    <TipoeCF t-out="document_code"/>
+                    <eNCF t-out="encf"/>
+                    <TipoIngresos>01</TipoIngresos>
+                    <TipoPago t-out="payment_type"/>
+                </IdDoc>
+                <Emisor>
+                    <RNCEmisor t-out="issuer['rnc']"/>
+                    <RazonSocialEmisor t-out="issuer['name']"/>
+                    <FechaEmision t-out="issue_date"/>
+                </Emisor>
+                <Comprador>
+                    <RNCComprador t-out="buyer['rnc']"/>
+                    <IdentificadorExtranjero t-out="buyer['foreign_id']"/>
+                    <RazonSocialComprador t-out="buyer['name']"/>
+                </Comprador>
+                <Totales>
+                    <t t-if="totals['has_itbis']">
+                        <MontoGravadoTotal t-out="totals['base']"/>
+                        <MontoGravadoI1 t-out="totals['base_by_type'].get(1)"/>
+                        <MontoGravadoI2 t-out="totals['base_by_type'].get(2)"/>
+                        <MontoGravadoI3 t-out="totals['base_by_type'].get(3)"/>
+                    </t>
+                    <MontoExento t-out="totals['exempt']"/>
+                    <t t-if="totals['has_itbis']">
+                        <TotalITBIS t-out="totals['itbis']"/>
+                        <TotalITBIS1 t-out="totals['itbis_by_type'].get(1)"/>
+                        <TotalITBIS2 t-out="totals['itbis_by_type'].get(2)"/>
+                        <TotalITBIS3 t-out="totals['itbis_by_type'].get(3)"/>
+                    </t>
+                    <MontoTotal t-out="totals['total']"/>
+                </Totales>
+                <CodigoSeguridadeCF t-out="security_code"/>
+            </Encabezado>
+        </RFCE>
     </template>
 </odoo>

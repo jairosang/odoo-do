@@ -36,6 +36,8 @@
                             <field name="security_code"/>
                             <field name="filename" column_invisible="True"/>
                             <field name="signed_xml" widget="binary" filename="filename"/>
+                            <field name="summary_filename" column_invisible="True"/>
+                            <field name="summary_xml" widget="binary" filename="summary_filename" optional="show"/>
                         </list>
                     </field>
                 </page>

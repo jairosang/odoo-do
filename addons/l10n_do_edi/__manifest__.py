@@ -7,7 +7,7 @@
     'depends': ['l10n_do', 'certificate'],
     'data': [
         'security/ir.access.csv',
-        'data/ecf_31_template.xml',
+        'data/ecf_templates.xml',
         'views/certificate_views.xml',
         'views/ncf_range_views.xml',
         'views/account_move_views.xml',

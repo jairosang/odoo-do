@@ -5,7 +5,7 @@ from odoo.exceptions import UserError
 from odoo.tools import SQL
 
 # Document types whose XML can be generated. The others are only numbered.
-SUPPORTED_TYPES = ('31',)
+SUPPORTED_TYPES = ('31', '32')
 
 
 class AccountMove(models.Model):

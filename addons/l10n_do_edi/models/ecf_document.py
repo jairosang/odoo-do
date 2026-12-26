@@ -12,8 +12,12 @@ from odoo.tools import BinaryBytes, cleanup_xml_node, file_open
 
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
 
+from .ncf_range import TYPES_WITHOUT_EXPIRY
+
 DGII_TIMEZONE = ZoneInfo('America/Santo_Domingo')
 MAX_LINES = 1000
+# From this total, consumer invoices identify the buyer. Below it, the DGII receives a summary.
+CONSUMER_THRESHOLD = 250000
 # Tax group in l10n_do -> (rate, value of IndicadorFacturacion). The group alone is not enough:
 # "18% of 10%" is in the 18% group. The rate alone is not either: 0% and exempt are different.
 ITBIS_TYPES = {
@@ -26,8 +30,8 @@ EXEMPT = 4
 
 
 @functools.lru_cache(maxsize=None)
-def _get_schema(document_code):
-    with file_open(f'l10n_do_edi/data/xsd/ecf_{document_code}.xsd', 'rb') as schema_file:
+def _get_schema(name):
+    with file_open(f'l10n_do_edi/data/xsd/{name}.xsd', 'rb') as schema_file:
         return etree.XMLSchema(etree.parse(schema_file))
 
 
@@ -72,6 +76,10 @@ class L10nDoEdiDocument(models.Model):
     error = fields.Text(readonly=True)
     signed_xml = fields.Binary("Signed XML", attachment=True, readonly=True)
     filename = fields.Char(readonly=True)
+    summary_xml = fields.Binary(
+        "Signed Summary", attachment=True, readonly=True,
+        help="Sent to the DGII instead of the e-CF, for consumer invoices under RD$250,000")
+    summary_filename = fields.Char(readonly=True)
     signed_on = fields.Datetime(readonly=True)
     security_code = fields.Char(readonly=True, help="First 6 characters of the signature, shown on the printed invoice")
 
@@ -101,7 +109,29 @@ class L10nDoEdiDocument(models.Model):
         values = self._get_xml_values(move)
         values['FechaHoraFirma'] = signed_on.strftime('%d-%m-%Y %H:%M:%S')
         code = move.l10n_latam_document_type_id.code
-        rendered = self.env['ir.qweb']._render(f'l10n_do_edi.ecf_{code}', values)
+        content, security_code = self._render_signed('l10n_do_edi.ecf', f'ecf_{code}', values, certificate)
+        filename = f"{values['issuer']['rnc']}{move.l10n_do_edi_encf}.xml"
+        result = {
+            'signed_xml': BinaryBytes(content, filename=filename),
+            'filename': filename,
+            'signed_on': signed_on.astimezone(ZoneInfo('UTC')).replace(tzinfo=None),
+            'security_code': security_code,
+        }
+        if code == '32' and move.amount_total < CONSUMER_THRESHOLD:
+            values['security_code'] = security_code
+            summary, _summary_code = self._render_signed('l10n_do_edi.rfce', 'rfce_32', values, certificate)
+            # The DGII expects the same name as the e-CF when sending it. This one tells them apart.
+            summary_filename = filename.replace('.xml', '_resumen.xml')
+            result.update({
+                'summary_xml': BinaryBytes(summary, filename=summary_filename),
+                'summary_filename': summary_filename,
+            })
+        return result
+
+    @api.model
+    def _render_signed(self, template, schema_name, values, certificate):
+        """Return the signed and validated file, and its security code."""
+        rendered = self.env['ir.qweb']._render(template, values)
         root = cleanup_xml_node(rendered)
         for node in root.iter():  # the DGII signs and checks without whitespace between tags
             node.tail = None
@@ -113,18 +143,12 @@ class L10nDoEdiDocument(models.Model):
             certificate._get_der_certificate_bytes(formatting='base64').decode(),
             lambda data: certificate._sign(data, formatting='base64').decode(),
         )
-        self._check_schema(content, code)
-        filename = f"{values['issuer']['rnc']}{move.l10n_do_edi_encf}.xml"
-        return {
-            'signed_xml': BinaryBytes(content, filename=filename),
-            'filename': filename,
-            'signed_on': signed_on.astimezone(ZoneInfo('UTC')).replace(tzinfo=None),
-            'security_code': root.findtext(f'.//{{{NS}}}SignatureValue')[:6],
-        }
+        self._check_schema(content, schema_name)
+        return content, root.findtext(f'.//{{{NS}}}SignatureValue')[:6]
 
     @api.model
-    def _check_schema(self, content, document_code):
-        schema = _get_schema(document_code)
+    def _check_schema(self, content, schema_name):
+        schema = _get_schema(schema_name)
         document = etree.fromstring(content)
         if not schema.validate(document):
             raise UserError(self.env._(
@@ -148,12 +172,6 @@ class L10nDoEdiDocument(models.Model):
             'name': _text(company.name, 150),
             'address': self._get_address(company.partner_id),
         }
-        buyer_partner = move.commercial_partner_id
-        buyer = {
-            'rnc': self._get_rnc(buyer_partner),
-            'name': _text(buyer_partner.name, 150),
-            'address': self._get_address(buyer_partner),
-        }
         if not issuer['address']:
             raise UserError(self.env._("Set the address of your company."))
 
@@ -163,21 +181,54 @@ class L10nDoEdiDocument(models.Model):
         if not ncf_range:
             raise UserError(self.env._("%s is not in an authorized and current range.", move.l10n_do_edi_encf))
 
+        code = move.l10n_latam_document_type_id.code
         due_date = move.invoice_date_due
         on_credit = bool(due_date and due_date > move.invoice_date)
         lines, totals = self._get_lines_and_totals(move)
         return _stringify({
-            'document_code': move.l10n_latam_document_type_id.code,
+            'document_code': code,
             'encf': move.l10n_do_edi_encf,
-            'range_expiry_date': _date(ncf_range.expiry_date),
+            'range_expiry_date': _date(ncf_range.expiry_date) if code not in TYPES_WITHOUT_EXPIRY else None,
             'payment_type': 2 if on_credit else 1,
             'payment_due_date': _date(due_date) if on_credit else None,
             'issue_date': _date(move.invoice_date),
             'issuer': issuer,
-            'buyer': buyer,
+            'buyer': self._get_buyer(move),
             'lines': lines,
             'totals': totals,
         })
+
+    @api.model
+    def _get_buyer(self, move):
+        partner = move.commercial_partner_id
+        buyer = {
+            'rnc': None,
+            'foreign_id': None,
+            'name': _text(partner.name, 150),
+            'address': self._get_address(partner),
+        }
+        invoice = move
+        if invoice.l10n_latam_document_type_id.code != '32':
+            buyer['rnc'] = self._get_rnc(partner)
+            return buyer
+
+        identifiers = partner._get_all_identifiers()
+        for key in ('DO_RNC', 'DO_CEDULA'):
+            number = re.sub(r'\D', '', identifiers.get(key) or '')
+            if len(number) in (9, 11):
+                buyer['rnc'] = number
+                return buyer
+        if invoice.amount_total >= CONSUMER_THRESHOLD:
+            foreign_id = identifiers.get('PASSPORT')
+            if not foreign_id and partner.country_id and partner.country_code != 'DO':
+                foreign_id = partner.vat
+            foreign_id = (foreign_id or '').strip()
+            if not 0 < len(foreign_id) <= 20:
+                raise UserError(self.env._(
+                    "Set the RNC, Cédula or Passport of %s, required for consumer invoices of RD$250,000 or more.",
+                    partner.display_name))
+            buyer['foreign_id'] = foreign_id
+        return buyer
 
     @api.model
     def _get_rnc(self, partner):

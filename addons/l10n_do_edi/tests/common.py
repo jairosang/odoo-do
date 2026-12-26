@@ -4,10 +4,12 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
+from lxml import etree
 
 from odoo.tools import BinaryBytes
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
+from odoo.addons.l10n_do_edi.tools.xml_signer import verify_xml
 
 
 def make_pkcs12(password='test', valid_from_days=-10, valid_to_days=10):
@@ -60,6 +62,9 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
         cls.journal = cls.company_data['default_journal_sale']
         cls.journal.l10n_latam_use_documents = True
         cls.doc_31 = cls.env.ref('l10n_do.ecf_31')
+        cls.doc_32 = cls.env.ref('l10n_do.ecf_32')
+        cls.doc_33 = cls.env.ref('l10n_do.ecf_33')
+        cls.doc_34 = cls.env.ref('l10n_do.ecf_34')
         cls.ncf_range = cls._create_range(1, 1000)
 
         chart = cls.env['account.chart.template'].with_company(cls.company)
@@ -110,3 +115,39 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
         if post:
             move.action_post()
         return move
+
+    @classmethod
+    def _create_note_ranges(cls):
+        cls._create_range(1, 100, expiry=False, document_type=cls.doc_32)
+        cls._create_range(1, 100, document_type=cls.doc_33)
+        cls._create_range(1, 100, expiry=False, document_type=cls.doc_34)
+
+
+class EcfCase(L10nDoEdiCommon):
+    """With a certificate, to generate and read signed files."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        cls.certificate = cls._create_certificate()
+
+    def _last_document(self, move):
+        return move.l10n_do_edi_document_ids.sorted('id')[-1:]
+
+    def _generate(self, move):
+        """Generation validates against the official XSD, so a signed state implies a valid file."""
+        move.action_l10n_do_edi_generate()
+        document = self._last_document(move)
+        self.assertEqual(document.state, 'signed', document.error)
+        content = document.signed_xml.content
+        self.assertTrue(verify_xml(content))
+        return etree.fromstring(content)
+
+    def _assert_error(self, move, message):
+        move.action_l10n_do_edi_generate()
+        self.assertEqual(move.l10n_do_edi_state, 'error')
+        self.assertFalse(self._last_document(move).signed_xml)
+        self.assertRegex(self._last_document(move).error, message)
+
+    def _assert_values(self, root, expected):
+        self.assertEqual({tag: root.findtext('.//' + tag) for tag in expected}, expected)

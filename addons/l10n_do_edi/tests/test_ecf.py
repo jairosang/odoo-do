@@ -1,43 +1,16 @@
-from lxml import etree
 from psycopg2 import IntegrityError
 
 from odoo.exceptions import UserError
 from odoo.tests import tagged
 from odoo.tools import mute_logger
 
-from odoo.addons.l10n_do_edi.tools.xml_signer import NS, verify_xml
+from odoo.addons.l10n_do_edi.tools.xml_signer import NS
 
-from .common import L10nDoEdiCommon
+from .common import EcfCase
 
 
 @tagged('post_install_l10n', 'post_install', '-at_install')
-class TestEcf(L10nDoEdiCommon):
-
-    @classmethod
-    def setUpClass(cls):
-        super().setUpClass()
-        cls.certificate = cls._create_certificate()
-
-    def _last_document(self, move):
-        return move.l10n_do_edi_document_ids.sorted('id')[-1:]
-
-    def _generate(self, move):
-        """Generation validates against the official XSD, so a signed state implies a valid file."""
-        move.action_l10n_do_edi_generate()
-        document = self._last_document(move)
-        self.assertEqual(document.state, 'signed', document.error)
-        content = document.signed_xml.content
-        self.assertTrue(verify_xml(content))
-        return etree.fromstring(content)
-
-    def _assert_error(self, move, message):
-        move.action_l10n_do_edi_generate()
-        self.assertEqual(move.l10n_do_edi_state, 'error')
-        self.assertFalse(self._last_document(move).signed_xml)
-        self.assertRegex(self._last_document(move).error, message)
-
-    def _assert_values(self, root, expected):
-        self.assertEqual({tag: root.findtext('.//' + tag) for tag in expected}, expected)
+class TestEcf(EcfCase):
 
     # ---- Content ----
 
@@ -194,14 +167,6 @@ class TestEcf(L10nDoEdiCommon):
         move = self._invoice()
         self.company.write({'street': False, 'city': False})
         self._assert_error(move, 'address')
-
-    def test_unsupported_document_type(self):
-        doc_32 = self.env.ref('l10n_do.ecf_32')
-        self._create_range(1, 10, expiry=False, document_type=doc_32)
-        move = self._invoice(l10n_latam_document_type_id=doc_32.id)
-        self.assertFalse(move.l10n_do_edi_can_generate)
-        with self.assertRaises(UserError):
-            move.action_l10n_do_edi_generate()
 
     # ---- Certificate ----
 
