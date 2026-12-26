@@ -1,7 +1,12 @@
+from datetime import timedelta
+from unittest.mock import patch
+
 import requests
 
+from odoo import fields
 from odoo.exceptions import UserError
 from odoo.tests import tagged
+from odoo.tools import mute_logger
 
 from . import fake_dgii
 from .common import EcfCase
@@ -26,12 +31,23 @@ class TestSending(EcfCase):
     def _consumer(self, price=100.0):
         return self._invoice([{'price_unit': price}], l10n_latam_document_type_id=self.doc_32.id)
 
+    def _run_job(self, document=None):
+        """Run the background job, once the next attempt of `document` is due."""
+        if document:
+            self.assertTrue(document.next_try)
+            document.next_try = fields.Datetime.now() - timedelta(minutes=1)
+        with patch.object(type(self.env['ir.cron']), '_commit_progress', lambda *args, **kwargs: float('inf')):
+            self.env['l10n_do_edi.document'].sudo()._cron_process()
+
     def _is_printable(self, move):
         try:
             self.env['ir.actions.report']._render_qweb_pdf('account.account_invoices', move.ids)
         except UserError:
             return False
         return True
+
+    def _get_text(self, move):
+        return self.env['ir.actions.report']._render_qweb_html('account.account_invoices', move.ids)[0].decode()
 
     # ---- Results ----
 
@@ -67,6 +83,18 @@ class TestSending(EcfCase):
             with self.assertRaises(UserError):
                 move.button_draft()
 
+    def test_in_process(self):
+        self.dgii.result = fake_dgii.IN_PROCESS
+        move, document = self._send()
+        self.assertEqual(move.l10n_do_edi_state, 'in_process')
+        self.assertFalse(self._is_printable(move))
+        self.dgii.received[0]['result'] = fake_dgii.ACCEPTED
+        self._run_job()
+        self.assertEqual(move.l10n_do_edi_state, 'in_process', "Not due yet")
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+        self.assertEqual(len(self.dgii.received), 1)
+
     def test_rejected_with_a_reusable_number(self):
         self.dgii.result = fake_dgii.REJECTED_REUSABLE
         move, _document = self._send()
@@ -86,6 +114,106 @@ class TestSending(EcfCase):
         self.assertEqual(move.l10n_do_edi_document_ids.sorted('id').mapped('state'), ['rejected', 'accepted'])
 
     # ---- Failures ----
+
+    def test_outage(self):
+        for failure in (requests.ConnectTimeout(), requests.ConnectionError(), (503, b'<html/>'), (200, b'<html/>')):
+            with self.subTest(failure=failure):
+                self.dgii.reset()
+                self.dgii.fail(SEED, failure)
+                move, document = self._send()
+                self.assertEqual(move.l10n_do_edi_state, 'signed')
+                self.assertTrue(move.l10n_do_edi_error)
+                self.assertFalse(self.dgii.received)
+                self._run_job(document)
+                self.assertEqual(move.l10n_do_edi_state, 'accepted')
+                self.assertFalse(move.l10n_do_edi_error)
+                self.assertFalse([path for path in self.dgii.requests if 'trackids' in path])
+
+    def test_contingency_notice(self):
+        self.dgii.fail(SEED, requests.ConnectTimeout())
+        move, document = self._send()
+        self.assertTrue(self._is_printable(move))
+        move.action_send_and_print()
+        self.assertIn('emitido en modalidad de Contingencia', self._get_text(move))
+        self.env['account.move.send']._generate_and_send_invoices(move, sending_methods=['manual'])
+        self.assertTrue(move.invoice_pdf_report_id)
+        self._run_job(document)
+        self.assertNotIn('Contingencia', self._get_text(move))
+        self.assertFalse(move.invoice_pdf_report_id, "The PDF with the notice is not the official one any more")
+
+    def test_deadline_warning(self):
+        self.dgii.fail(SEED, requests.ConnectTimeout(), times=3)
+        move, document = self._send()
+        self._run_job(document)
+        self.assertFalse(move.activity_ids)
+        document.signed_on -= timedelta(hours=49)
+        self._run_job(document)
+        self.assertEqual(len(move.activity_ids), 1)
+        self.dgii.fail(SEED, requests.ConnectTimeout())
+        self._run_job(document)
+        self.assertEqual(len(move.activity_ids), 1)
+
+    def test_lost_reply(self):
+        for failure in (requests.ReadTimeout(), requests.ConnectionError(), (502, b'')):
+            with self.subTest(failure=failure):
+                self.dgii.reset()
+                self.dgii.fail(RECEPTION, failure, processed=True)
+                move, document = self._send()
+                self.assertEqual(move.l10n_do_edi_state, 'signed')
+                self._run_job(document)
+                self.assertEqual(move.l10n_do_edi_state, 'accepted')
+                self.assertEqual(len(self.dgii.received), 1)
+
+    def test_lost_reply_of_a_summary(self):
+        self.dgii.fail('/recepcionfc/', requests.ReadTimeout(), processed=True)
+        move, document = self._send(self._consumer())
+        self.assertEqual(move.l10n_do_edi_state, 'signed')
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+        self.assertEqual(len(self.dgii.received), 1)
+
+    def test_lost_request(self):
+        for move, path in ((self._invoice(), RECEPTION), (self._consumer(), '/recepcionfc/')):
+            self.dgii.fail(path, requests.ConnectionError())
+            _move, document = self._send(move)
+            self._run_job(document)
+            self.assertEqual(move.l10n_do_edi_state, 'accepted')
+
+    def test_lost_reply_when_the_number_was_rejected_before(self):
+        self.dgii.result = fake_dgii.REJECTED_REUSABLE
+        move, _document = self._send()
+        self.dgii.result = fake_dgii.ACCEPTED
+        self.dgii.fail(RECEPTION, requests.ReadTimeout(), processed=True)
+        _move, document = self._send(move)
+        self._run_job(document)
+        self.assertEqual(document.track_id, 'track-2')
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+
+    def test_lost_reply_in_certification(self):
+        """The DGII has no lookup there: the user decides."""
+        self.company.l10n_do_edi_environment = 'certecf'
+        self.dgii.fail(RECEPTION, requests.ReadTimeout())
+        move, document = self._send()
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'signed')
+        self.assertFalse(document.next_try)
+        self.assertFalse(self.dgii.received)
+        self.assertIn('Retry', move.l10n_do_edi_error)
+        move.action_l10n_do_edi_retry()
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+
+    def test_result_not_found(self):
+        self.dgii.result = fake_dgii.IN_PROCESS
+        move, document = self._send()
+        self.dgii.received.clear()
+        self.dgii.result = fake_dgii.ACCEPTED
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'in_process', "It may take a while to appear")
+        document.received_on -= timedelta(hours=2)
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'signed')
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
 
     def test_refused_file(self):
         """The DGII answers without a tracking number: the number was not used."""
@@ -110,11 +238,39 @@ class TestSending(EcfCase):
         self.assertEqual(move.l10n_do_edi_state, 'accepted')
         self.assertEqual(self.dgii.logins, 2)
 
+    def test_access_denied(self):
+        self.dgii.fail(RECEPTION, (403, {'mensaje': 'No está delegado'}))
+        move, document = self._send()
+        self.assertEqual(move.l10n_do_edi_state, 'signed')
+        self.assertIn('No está delegado', move.l10n_do_edi_error)
+        self.assertFalse(self._is_printable(move), "This is not a contingency")
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+
     def test_unknown_result(self):
         self.dgii.result = {**fake_dgii.ACCEPTED, 'codigo': 9, 'estado': 'Otro'}
         move, _document = self._send()
         self.assertEqual(move.l10n_do_edi_state, 'in_process')
         self.assertIn('Otro', move.l10n_do_edi_error)
+
+    @mute_logger('odoo.addons.l10n_do_edi.models.ecf_document')
+    def test_job_continues_after_an_unexpected_error(self):
+        self.dgii.fail(SEED, requests.ConnectTimeout(), times=2)
+        documents = [self._send()[1], self._send()[1]]
+        for document in documents:
+            document.next_try = fields.Datetime.now() - timedelta(minutes=1)
+        original = type(documents[0])._process
+
+        def process(document, *args, **kwargs):
+            if document == documents[0]:
+                raise ValueError('bug')
+            return original(document, *args, **kwargs)
+
+        with patch.object(type(documents[0]), '_process', process), \
+                patch.object(type(self.env['ir.cron']), '_rollback_progress', lambda self: None):
+            self._run_job()
+        self.assertEqual([d.state for d in documents], ['signed', 'accepted'])
+        self.assertGreater(documents[0].next_try, fields.Datetime.now())
 
     # ---- Safety ----
 
@@ -129,6 +285,39 @@ class TestSending(EcfCase):
             move, _document = self._send()
             self.assertEqual(move.l10n_do_edi_state, 'signed')
             self.assertFalse([path for path in self.dgii.requests if 'validarsemilla' in path])
+
+    def test_environment_of_the_signature(self):
+        self.dgii.fail(SEED, requests.ConnectTimeout())
+        move, document = self._send()
+        self.company.l10n_do_edi_environment = 'ecf'
+        self._run_job(document)
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+        self.assertTrue(all(path.startswith('/testecf/') for path in self.dgii.requests))
+        with self.assertRaisesRegex(UserError, 'environment'), self.cr.savepoint():
+            self._credit_note(move)
+
+    def test_invoices_signed_before_are_not_sent_alone(self):
+        move = self._invoice()
+        document = self.env['l10n_do_edi.document']._generate(move)
+        self.assertEqual(document.state, 'signed')
+        self._run_job()
+        self.assertFalse(self.dgii.requests)
+        self.assertFalse(self._is_printable(move))
+        self.assertTrue(move.l10n_do_edi_can_send)
+        self.assertFalse(move.l10n_do_edi_can_retry)
+        move.action_l10n_do_edi_send()
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+        self.assertEqual(len(move.l10n_do_edi_document_ids), 1)
+
+    def test_retry_is_only_offered_after_an_attempt(self):
+        self.dgii.fail(SEED, requests.ConnectTimeout())
+        move = self._invoice()
+        self.assertEqual((move.l10n_do_edi_can_send, move.l10n_do_edi_can_retry), (True, False))
+        self._send(move)
+        self.assertEqual((move.l10n_do_edi_can_send, move.l10n_do_edi_can_retry), (False, True))
+        move.action_l10n_do_edi_retry()
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+        self.assertEqual((move.l10n_do_edi_can_send, move.l10n_do_edi_can_retry), (False, False))
 
     # ---- Connection test ----
 

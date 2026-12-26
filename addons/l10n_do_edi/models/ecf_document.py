@@ -1,4 +1,5 @@
 import functools
+import logging
 import re
 from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
@@ -30,6 +31,7 @@ from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
 from .ncf_range import TYPES_WITHOUT_EXPIRY
 from .res_company import ENVIRONMENTS
 
+_logger = logging.getLogger(__name__)
 
 DGII_TIMEZONE = ZoneInfo('America/Santo_Domingo')
 MAX_LINES = 1000
@@ -355,6 +357,7 @@ class L10nDoEdiDocument(models.Model):
 
     def _schedule(self, minutes):
         self.next_try = fields.Datetime.now() + timedelta(minutes=minutes)
+        self.env.ref('l10n_do_edi.cron_process')._trigger(self.next_try)
 
     def _notify_user(self, summary, note):
         user = self.move_id.invoice_user_id or self.create_uid
@@ -370,6 +373,40 @@ class L10nDoEdiDocument(models.Model):
         """Prevent others from processing the document, and read what they did before."""
         self.lock_for_update()
         self.invalidate_recordset()
+
+    @api.model
+    def _cron_process(self):
+        domain = [('state', 'in', ('signed', 'in_process')), ('next_try', '<=', fields.Datetime.now())]
+        documents = self.search(domain, order='next_try')
+        cron = self.env['ir.cron']
+        cron._commit_progress(remaining=len(documents))
+        clients = {}
+        for document in documents:
+            is_reachable = True
+            try:
+                document._lock()
+                if document.filtered_domain(domain):
+                    key = document.company_id, document._get_environment()
+                    if key not in clients:
+                        clients[key] = document._get_client_or_none()
+                    is_reachable = document._process(clients[key])
+            except LockError:
+                cron._rollback_progress()
+            except Exception:
+                cron._rollback_progress()
+                _logger.exception("Could not process the e-CF %s", document.encf)
+                document._schedule(RETRY_DELAYS[-1])
+            if not is_reachable:
+                cron._commit_progress(1, remaining=0)
+                break  # the others would only wait for the same failure
+            if not cron._commit_progress(1):
+                break
+
+    def _get_client_or_none(self):
+        try:
+            return self.company_id._l10n_do_edi_get_client(self._get_environment())
+        except UserError:
+            return None  # reported when processing the document
 
     # -------------------------------------------------------------------------
     # Printed invoice

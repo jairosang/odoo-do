@@ -8,6 +8,7 @@
     'data': [
         'security/ir.access.csv',
         'data/ecf_templates.xml',
+        'data/ir_cron_data.xml',
         'views/certificate_views.xml',
         'views/ncf_range_views.xml',
         'views/account_move_views.xml',

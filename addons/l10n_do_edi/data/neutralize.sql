@@ -1,0 +1,8 @@
+-- a copy of the database must not issue real e-CFs
+UPDATE res_company
+   SET l10n_do_edi_environment = 'testecf';
+
+UPDATE l10n_do_edi_document
+   SET environment = 'testecf',
+       next_try = NULL
+ WHERE state IN ('signed', 'in_process');

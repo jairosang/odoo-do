@@ -284,6 +284,15 @@ class AccountMove(models.Model):
                 document._commit()
             move._l10n_do_edi_process(document)
 
+    def action_l10n_do_edi_retry(self):
+        """Contact the DGII now about an e-CF without a final result."""
+        self.check_access('write')
+        for move in self:
+            document = move.sudo()._l10n_do_edi_get_document()
+            document._lock()
+            if document.state in ('signed', 'in_process'):
+                move._l10n_do_edi_process(document, resend=True)
+
     def _l10n_do_edi_process(self, document, resend=False):
         document._process(resend=resend)
         # Usually validated in less than a second

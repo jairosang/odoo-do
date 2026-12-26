@@ -12,6 +12,12 @@
                         class="btn-primary"
                         groups="account.group_account_invoice"
                         invisible="not l10n_do_edi_can_send"/>
+                <button name="action_l10n_do_edi_retry"
+                        type="object"
+                        string="Retry Now"
+                        class="btn-primary"
+                        groups="account.group_account_invoice"
+                        invisible="not l10n_do_edi_can_retry"/>
             </xpath>
             <xpath expr="//header" position="after">
                 <div class="alert alert-danger" role="alert" invisible="l10n_do_edi_state not in ('error', 'rejected')">
