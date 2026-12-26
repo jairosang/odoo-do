@@ -2,6 +2,7 @@ from urllib.parse import parse_qsl, urlsplit
 
 from lxml import etree, html
 
+from odoo.exceptions import UserError
 from odoo.tests import tagged
 
 from odoo.addons.l10n_do_edi.tools.printed_invoice import get_qr_image
@@ -167,6 +168,18 @@ class TestPrintedInvoice(EcfCase):
         self._assert_values(self._generate(self._invoice()), {'TotalPaginas': None, 'Paginacion': None})
 
     # ---- Printing and sending ----
+
+    def test_unsigned_invoice_is_not_printed_nor_sent(self):
+        move = self._invoice()
+        reports = self.env['ir.actions.report']
+        for report in ('account.account_invoices', 'account.account_invoices_without_payment'):
+            with self.assertRaisesRegex(UserError, 'signed'):
+                reports._render_qweb_pdf(report, move.ids)
+        with self.assertRaisesRegex(UserError, 'signed'):
+            move.action_send_and_print()
+        self._generate(move)
+        reports._render_qweb_pdf('account.account_invoices', move.ids)
+        move.action_send_and_print()
 
     def test_other_documents_keep_the_layout_of_odoo(self):
         draft = self._invoice(post=False)
