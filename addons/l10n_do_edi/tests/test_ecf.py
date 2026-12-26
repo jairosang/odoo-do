@@ -134,8 +134,12 @@ class TestEcf(EcfCase):
             {'name': name + '\nsegunda línea'},
         ]))
         self.assertEqual([n.text for n in root.iter('IndicadorBienoServicio')], ['1', '2'])
-        self.assertEqual(len(list(root.iter('NombreItem'))[1].text), 80)
+        self.assertEqual(list(root.iter('NombreItem'))[1].text, ('Descripción larga ' * 4).strip())
         self.assertEqual(root.findtext('.//DescripcionItem'), name + 'segunda línea')
+
+    def test_long_word(self):
+        root = self._generate(self._invoice([{'name': 'x' * 100}]))
+        self._assert_values(root, {'NombreItem': 'x' * 80, 'DescripcionItem': 'x' * 100})
 
     # ---- Unsupported or incomplete invoices ----
 

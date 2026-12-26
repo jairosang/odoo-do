@@ -46,6 +46,14 @@ def _text(value, max_length):
     return value.strip()[:max_length].strip() or None
 
 
+def _get_item_name(description):
+    """First line of the description, cut between words at the 80 characters that the DGII allows."""
+    name = _text((description or '').split('\n')[0], 1000) or _text(description, 1000)
+    if not name or len(name) <= 80:
+        return name
+    return name[:81].rsplit(' ', 1)[0][:80].strip()
+
+
 def _date(value):
     return value.strftime('%d-%m-%Y')
 
@@ -301,7 +309,7 @@ class L10nDoEdiDocument(models.Model):
                     "The line \"%s\" has a negative or zero quantity, or a negative amount.", record.name or ''))
 
             full_name = _text(record.name or record.product_id.display_name, 1000)
-            name = _text((record.name or record.product_id.display_name or '').split('\n')[0], 80) or _text(full_name, 80)
+            name = _get_item_name(record.name or record.product_id.display_name)
             if not name:
                 raise UserError(self.env._("The line %s has no description.", number))
             discount = max(_amount(gross) - net, Decimal(0)) if base_line['discount'] else None
