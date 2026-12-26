@@ -28,8 +28,9 @@ from .res_company import ENVIRONMENTS
 
 _logger = logging.getLogger(__name__)
 
-# Types that can be checked, with an official schema in data/xsd and a document type in l10n_do
-RECEIVED_TYPES = ('31', '32', '33', '34')
+# Types that a supplier issues. The buyer issues the others, but the DGII sends all of them in its tests.
+RECEIVED_TYPES = ('31', '32', '33', '34', '44', '45')
+ONLY_TEST_TYPES = ('41', '43', '46', '47')
 UNCONFIRMED_STATES = ('to_check', 'in_process', 'not_found')
 # (IndicadorFacturacion, IndicadorBienoServicio) -> purchase tax in l10n_do. Others have no tax.
 PURCHASE_TAXES = {
@@ -166,6 +167,9 @@ class L10nDoEdiReceived(models.Model):
 
         Company = self.env['res.company']
         company = Company._l10n_do_edi_find(header['buyer']) if header['buyer'] else Company
+        if header['encf'][1:3] in ONLY_TEST_TYPES and not header['buyer']:  # their format may not have it
+            main_company = Company._l10n_do_edi_find()
+            company = main_company if main_company.l10n_do_edi_environment != 'ecf' else company
         reason = None if company else WRONG_BUYER
         company = company or Company._l10n_do_edi_find()
         certificate = company and company._l10n_do_edi_get_certificate()
@@ -208,7 +212,9 @@ class L10nDoEdiReceived(models.Model):
         if not verify_xml(content):
             return BAD_SIGNATURE
         code = root.findtext('Encabezado/IdDoc/TipoeCF')
-        if code not in RECEIVED_TYPES or not root.findtext('Encabezado/IdDoc/eNCF').startswith(f'E{code}'):
+        is_production = self.env.company.l10n_do_edi_environment == 'ecf'
+        accepted_types = RECEIVED_TYPES if is_production else RECEIVED_TYPES + ONLY_TEST_TYPES
+        if code not in accepted_types or not root.findtext('Encabezado/IdDoc/eNCF').startswith(f'E{code}'):
             return BAD_SPECIFICATION
         try:
             self.env['l10n_do_edi.document']._check_schema(content, f'ecf_{code}')
@@ -226,7 +232,8 @@ class L10nDoEdiReceived(models.Model):
             'company_id': company.id,
             'environment': company.l10n_do_edi_environment,
             'encf': encf,
-            'document_type_id': self.env.ref(f'l10n_do.ecf_{encf[1:3]}').id,
+            'document_type_id': self.env['l10n_latam.document.type'].search([
+                ('country_id.code', '=', 'DO'), ('code', '=', encf[1:3]), ('doc_code_prefix', '=', encf[:3])], limit=1).id,
             'issuer_rnc': issuer_rnc,
             'issuer_name': root.findtext('Encabezado/Emisor/RazonSocialEmisor'),
             'signer': get_signer(content),
@@ -422,6 +429,8 @@ class L10nDoEdiReceived(models.Model):
             return self.action_open_bill()
         if self.state == 'rejected':
             raise UserError(self.env._("The DGII rejected this e-CF, so it is not valid. Ask the supplier for another one."))
+        if self.encf[1:3] not in RECEIVED_TYPES:
+            raise UserError(self.env._("This type of e-CF is issued by the buyer, so it cannot be a bill of a supplier."))
         if self.answer == 'rejected':
             raise UserError(self.env._("You rejected this e-CF."))
         content = self.sudo().signed_xml.content

@@ -563,6 +563,10 @@ class L10nDoEdiDocument(models.Model):
             ('state', 'in', VALID_STATES),
             ('environment', '=', company.l10n_do_edi_environment),
         ], limit=1)
+        if not document and company.l10n_do_edi_environment == 'certecf':
+            # In its communication tests, the DGII answers invoices that nobody issued and expects them to be received
+            _logger.info("Test approval received for the unknown e-CF %s", values['eNCF'])
+            return None
         if not document or not document._matches_approval(values):
             return "No existe un e-CF con estos datos."
         document.lock_for_update()

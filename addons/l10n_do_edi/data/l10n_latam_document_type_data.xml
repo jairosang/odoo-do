@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <!-- Types that l10n_do does not have, received from suppliers -->
+    <record id="ecf_44" model="l10n_latam.document.type">
+        <field name="sequence">20</field>
+        <field name="code">44</field>
+        <field name="name">Electronic Invoice for Special Regimes</field>
+        <field name="name@es_419">Comprobante Electrónico para Regímenes Especiales</field>
+        <field name="country_id" ref="base.do"/>
+        <field name="internal_type">invoice</field>
+        <field name="doc_code_prefix">E44</field>
+    </record>
+    <record id="ecf_45" model="l10n_latam.document.type">
+        <field name="sequence">20</field>
+        <field name="code">45</field>
+        <field name="name">Electronic Government Invoice</field>
+        <field name="name@es_419">Comprobante Electrónico Gubernamental</field>
+        <field name="country_id" ref="base.do"/>
+        <field name="internal_type">invoice</field>
+        <field name="doc_code_prefix">E45</field>
+    </record>
+</odoo>

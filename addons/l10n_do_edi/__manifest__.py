@@ -7,6 +7,7 @@
     'depends': ['l10n_do', 'certificate'],
     'data': [
         'security/ir.access.csv',
+        'data/l10n_latam_document_type_data.xml',
         'data/ecf_templates.xml',
         'data/ir_cron_data.xml',
         'views/certificate_views.xml',
