@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="test_set_view_list" model="ir.ui.view">
+        <field name="name">l10n_do_edi.test.set.list</field>
+        <field name="model">l10n_do_edi.test.set</field>
+        <field name="arch" type="xml">
+            <list>
+                <field name="create_date" string="Date"/>
+                <field name="name" string="File"/>
+                <field name="accepted_count" string="Accepted"/>
+                <field name="case_count" string="Documents"/>
+                <field name="state" widget="badge"
+                       decoration-success="state == 'done'"
+                       decoration-info="state in ('ready', 'sending')"
+                       decoration-danger="state in ('error', 'stopped')"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="test_set_view_form" model="ir.ui.view">
+        <field name="name">l10n_do_edi.test.set.form</field>
+        <field name="model">l10n_do_edi.test.set</field>
+        <field name="arch" type="xml">
+            <form>
+                <header>
+                    <button name="action_check" type="object" string="Check File" class="btn-primary"
+                            invisible="state not in ('draft', 'error')"/>
+                    <button name="action_send" type="object" string="Send to the Certification Environment" class="btn-primary"
+                            confirm="This sends the documents to the certification environment of the DGII. If it rejects one, you must start the whole set again."
+                            confirm-label="Send"
+                            invisible="state not in ('ready', 'stopped') or is_rejected"/>
+                    <button name="action_send" type="object" string="Continue Now" class="btn-primary" invisible="state != 'sending'"/>
+                    <button name="action_stop" type="object" string="Stop" invisible="state != 'sending'"/>
+                    <button name="action_restart" type="object" string="Start Again"
+                            confirm="All the documents will be signed and sent again. Do it only if the DGII restarted the set."
+                            confirm-label="Start Again"
+                            invisible="state not in ('stopped', 'done')"/>
+                    <button name="action_download_consumer_invoices" type="object" string="Consumer Invoices (ZIP)"
+                            invisible="not has_summaries"/>
+                    <field name="is_rejected" invisible="1"/>
+                    <field name="state" widget="statusbar" statusbar_visible="draft,ready,sending,done"/>
+                </header>
+                <div class="alert alert-info" role="alert" invisible="state != 'draft'">
+                    Upload the Excel file that the DGII gives you in its certification portal and press "Check File". Nothing is sent.
+                </div>
+                <div class="alert alert-danger" role="alert" invisible="state != 'error'">
+                    <strong>The file cannot be sent yet. </strong>
+                    Every value of the file must be in a document, and every document must follow the format of the DGII.
+                    <field name="problems"/>
+                </div>
+                <div class="alert alert-warning" role="alert" invisible="not error">
+                    <field name="error"/>
+                </div>
+                <sheet>
+                    <group>
+                        <group>
+                            <field name="filename" invisible="1"/>
+                            <field name="file" filename="filename" readonly="state not in ('draft', 'error', 'ready')"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                        <group invisible="not case_count">
+                            <field name="accepted_count" string="Accepted"/>
+                            <field name="case_count" string="Documents"/>
+                            <field name="has_summaries" invisible="1"/>
+                        </group>
+                    </group>
+                    <field name="case_ids" invisible="not case_count">
+                        <list decoration-danger="state in ('error', 'rejected')" limit="100">
+                            <field name="label" optional="hide"/>
+                            <field name="encf" width="130px"/>
+                            <field name="kind"/>
+                            <field name="reference" optional="show" width="130px"/>
+                            <field name="state" widget="badge"
+                                   decoration-success="state in ('accepted', 'conditional')"
+                                   decoration-warning="state in ('unknown', 'in_process')"
+                                   decoration-danger="state in ('error', 'rejected')"/>
+                            <field name="problems" optional="show"/>
+                            <field name="messages" optional="show"/>
+                            <field name="track_id" optional="hide"/>
+                            <field name="filename" column_invisible="True"/>
+                            <field name="set_state" column_invisible="True"/>
+                            <field name="signed_xml" widget="binary" filename="filename" optional="hide"/>
+                            <field name="summary_xml" widget="binary" filename="filename" optional="hide"/>
+                            <button name="action_mark_accepted" type="object" string="It Arrived" invisible="state != 'unknown' or set_state != 'stopped'"/>
+                            <button name="action_mark_not_sent" type="object" string="Send Again" invisible="state != 'unknown' or set_state != 'stopped'"/>
+                        </list>
+                        <form>
+                            <group>
+                                <field name="encf"/>
+                                <field name="kind"/>
+                                <field name="state"/>
+                                <field name="problems"/>
+                                <field name="messages"/>
+                                <field name="source"/>
+                                <field name="summary_source" invisible="not summary_source"/>
+                            </group>
+                        </form>
+                    </field>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="files_view_form" model="ir.ui.view">
+        <field name="name">l10n_do_edi.files.form</field>
+        <field name="model">l10n_do_edi.files</field>
+        <field name="arch" type="xml">
+            <form>
+                <group>
+                    <field name="filename" invisible="1"/>
+                    <field name="file" filename="filename"/>
+                </group>
+                <footer><button special="cancel" string="Close" class="btn-primary"/></footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="test_set_action" model="ir.actions.act_window">
+        <field name="name">e-CF Certification</field>
+        <field name="res_model">l10n_do_edi.test.set</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Upload the test set of the DGII</p>
+            <p>These documents are separate from your invoices and never reach your accounting.</p>
+        </field>
+    </record>
+
+    <menuitem id="test_set_menu"
+              action="test_set_action"
+              parent="account.account_invoicing_menu"
+              groups="account.group_account_manager"
+              sequence="51"/>
+
+    <record id="download_simulation_action" model="ir.actions.server">
+        <field name="name">Files for the DGII simulation (ZIP)</field>
+        <field name="model_id" ref="account.model_account_move"/>
+        <field name="binding_model_id" ref="account.model_account_move"/>
+        <field name="binding_view_types">list,form</field>
+        <field name="group_ids" eval="[(4, ref('account.group_account_manager'))]"/>
+        <field name="state">code</field>
+        <field name="code">action = records.action_l10n_do_edi_download_simulation()</field>
+    </record>
+</odoo>

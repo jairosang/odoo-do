@@ -14,6 +14,7 @@
         'views/ncf_range_views.xml',
         'wizard/reject_ecf_views.xml',
         'views/received_ecf_views.xml',
+        'views/test_set_views.xml',
         'views/account_move_views.xml',
         'views/report_invoice.xml',
         'views/res_config_settings_views.xml',

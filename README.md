@@ -65,7 +65,7 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 3. **Create Bill** crea una factura de proveedor en borrador, o enlaza la que ya registraste a mano. Revisa las cuentas y los impuestos antes de confirmarla.
 4. **Approve** y **Reject** envían la aprobación o el rechazo comercial al proveedor y a la DGII. Es opcional y no se puede cambiar. Si no respondes, reportar la factura en el 606 equivale a aceptarla.
 
-Se reciben los tipos 31, 32, 33 y 34. Para recibir otros, como el 44 y el 45, agrega el esquema oficial en `data/xsd/`, el tipo de documento (`l10n_do` no los incluye) y el código en `RECEIVED_TYPES`.
+Se reciben los tipos 31, 32, 33, 34, 44 y 45. Los tipos 41, 43, 46 y 47 los emite el comprador, así que solo se reciben fuera de producción, para las pruebas de la DGII.
 
 ### Publicar los servicios
 
@@ -81,6 +81,19 @@ La DGII y las demás empresas deben poder llegar a tu Odoo desde internet:
 - Limita en el proxy la cantidad de solicitudes a `/fe/` y su tamaño (5 MB). Si solo quieres exponer estos servicios, bloquea las demás rutas.
 - Sin un certificado digital vigente, el servicio de recepción responde 503 y no guarda nada.
 - Registra tu dominio (`https://tu-dominio`) ante la DGII. El servicio de autenticación es opcional y este módulo no lo ofrece.
+
+### Certificarse ante la DGII
+
+Las pruebas se hacen en **Facturación > Configuración > e-CF Certification**, separadas de tus facturas y de tu contabilidad. Todo se envía al ambiente `certecf`, sin importar el que tenga la empresa.
+
+1. **Set de datos:** sube el Excel que da la DGII y pulsa **Check File**. Odoo genera cada e-CF con los campos de su fila y lo valida con el esquema oficial, sin enviar nada. Si algún valor no tiene lugar en el XML, indica la celda y no permite enviar.
+2. **Envío:** los e-CF se envían uno por uno, los originales antes que sus notas y las facturas de consumo al final. Se detiene en el primer rechazo, porque la DGII reinicia el set completo.
+3. **Facturas de consumo menores a RD$250,000:** descarga el ZIP con los XML completos y súbelos al portal de la DGII.
+4. **Aprobaciones comerciales:** sube el segundo Excel en otro registro y sigue los mismos pasos.
+5. **Simulación:** cambia el ambiente de la empresa a certificación, emite facturas representativas y usa la acción **Files for the DGII simulation (ZIP)** de la lista de facturas para descargar los PDF.
+6. **Comunicación:** publica los servicios (ver arriba) y deja el ambiente en certificación. Odoo recibe todos los tipos de e-CF y acepta aprobaciones de facturas que no emitió, como hace la DGII en sus pruebas.
+
+El lector del Excel se hizo a partir de descripciones de terceros y se probó con archivos inventados. Puede necesitar ajustes con el archivo real. Desde las facturas de Odoo todavía no se pueden emitir los tipos 41, 43, 44, 45, 46 y 47.
 
 ### Reglas que aplica el módulo
 

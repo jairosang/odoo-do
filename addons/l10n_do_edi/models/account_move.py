@@ -380,6 +380,24 @@ class AccountMove(models.Model):
             if document._can_deliver():
                 document._deliver()
 
+    def action_l10n_do_edi_download_simulation(self):
+        """Files that the portal of the DGII asks for in the simulation tests: the printed invoices, and the whole
+        file of the consumer invoices of which it only received the summary."""
+        self.check_access('read')
+        documents = [
+            (move, move.sudo()._l10n_do_edi_get_document())
+            for move in self if move.l10n_do_edi_state in VALID_STATES]
+        documents = [(move, document) for move, document in documents if document.environment == 'certecf']
+        if not documents:
+            raise UserError(self.env._("Select invoices accepted by the DGII in its certification environment."))
+        files = []
+        for move, document in documents:
+            pdf, _type = self.env['ir.actions.report']._render_qweb_pdf('account.account_invoices', move.ids)
+            files.append((f"pdf/{document.filename.removesuffix('.xml')}.pdf", pdf))
+            if document.summary_xml:
+                files.append((f'xml/{document.filename}', document.signed_xml.content))
+        return self.env['l10n_do_edi.files']._create_zip(self.env._("simulation.zip"), files)
+
     def _is_draft_disabled(self):
         return super()._is_draft_disabled() or self.l10n_do_edi_state in ISSUED_STATES
 

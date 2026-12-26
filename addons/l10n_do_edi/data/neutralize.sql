@@ -13,3 +13,8 @@ UPDATE l10n_do_edi_document
 UPDATE l10n_do_edi_received
    SET next_try = NULL,
        environment = 'testecf';
+
+UPDATE l10n_do_edi_test_set
+   SET next_try = NULL,
+       state = 'stopped'
+ WHERE state = 'sending';

@@ -8,3 +8,4 @@ from . import test_layout_preview
 from . import test_sending
 from . import test_receiving
 from . import test_delivery
+from . import test_test_set
