@@ -5,8 +5,8 @@ import requests
 from lxml import etree
 
 from odoo import fields
-from odoo.exceptions import UserError
-from odoo.tests import HttpCase, tagged
+from odoo.exceptions import AccessError, UserError
+from odoo.tests import Form, HttpCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, verify_xml
@@ -65,6 +65,7 @@ class TestReceiving(EcfCase, HttpCase):
         self.assertEqual(received.signed_xml.content, content)
         self.assertTrue(verify_xml(received.receipt_xml.content))
         self.assertTrue(received.next_try)
+        self.assertFalse(received.move_id)
 
     def test_path_ignores_case_and_accents(self):
         content = self._make_supplier_ecf()
@@ -209,6 +210,8 @@ class TestReceiving(EcfCase, HttpCase):
         self.assertEqual(received.answer, 'rejected')
         self._assert_values(etree.fromstring(self.dgii.approvals[0][1]), {
             'Estado': '2', 'DetalleMotivoRechazo': 'Mercancía <no> recibida'})
+        with self.assertRaises(UserError):
+            received.action_create_bill()
 
     def test_answer_needs_confirmation(self):
         received = self._receive(state=None)
@@ -242,6 +245,99 @@ class TestReceiving(EcfCase, HttpCase):
         self.assertEqual(received.answer_state, 'sent')
         self.assertRegex(received.error, 'not in its directory')
 
+    def test_access(self):
+        received = self._receive()
+        reader = new_test_user(self.env, 'lector', 'account.group_account_readonly', company_id=self.company.id)
+        self.assertEqual(received.with_user(reader).encf, 'E310000000001')
+        for action in ('action_approve', 'action_reject', 'action_create_bill', 'action_retry'):
+            with self.assertRaises(AccessError):
+                getattr(received.with_user(reader), action)()
+        biller = new_test_user(self.env, 'facturador2', 'account.group_account_invoice,base.group_partner_manager', company_id=self.company.id)
+        received.with_user(biller).action_approve()
+        received.with_user(biller).action_create_bill()
+        with self.assertRaises(AccessError):
+            received.with_user(biller).answer = 'rejected'
+
     # ---- Bill ----
 
-    # ---- Answers of our customers ----
+    def _create_bill(self, received):
+        return self.env['account.move'].browse(received.action_create_bill()['res_id'])
+
+    def test_bill(self):
+        received = self._receive(move=self._invoice([
+            {'name': 'Horas', 'quantity': 3, 'price_unit': 33.33, 'discount': 10},
+            {'name': 'Leche', 'tax': self.tax_16},
+            {'name': 'Libro', 'tax': self.tax_exempt},
+            {'name': 'Exportado', 'tax': self.tax_0},
+        ]))
+        bill = self._create_bill(received)
+        self.assertRecordValues(bill, [{
+            'state': 'draft', 'move_type': 'in_invoice', 'partner_id': self.partner_a.id, 'name': 'E31 0000000001',
+            'invoice_date': fields.Date.to_date('2026-12-01'), 'l10n_latam_document_type_id': self.doc_31.id,
+        }])
+        self.assertAlmostEqual(bill.amount_total, received.amount_total)
+        self.assertEqual([line.tax_ids.amount for line in bill.invoice_line_ids], [18, 16, 0, 0])
+        self.assertFalse(bill.l10n_do_edi_bill_warning)
+        self.assertEqual(self._create_bill(received), bill)
+        bill.action_post()
+        self.assertEqual(bill.state, 'posted')
+        self.assertFalse(bill.l10n_do_edi_can_send)
+        with Form(bill):
+            pass
+
+    def test_bill_warnings(self):
+        bill = self._create_bill(self._receive(state=None))
+        self.assertRegex(bill.l10n_do_edi_bill_warning, 'not confirmed')
+        bill.invoice_line_ids.price_unit = 50
+        self.assertRegex(bill.l10n_do_edi_bill_warning, 'before withholdings')
+
+    def test_withholdings_are_not_a_difference(self):
+        bill = self._create_bill(self._receive())
+        withholding = self.env['account.chart.template'].with_company(self.company).ref('ret_15_income_person')
+        bill.invoice_line_ids.tax_ids += withholding
+        self.assertEqual(bill.amount_total, 103.0)
+        self.assertFalse(bill.l10n_do_edi_bill_warning)
+
+    def test_bill_prices_with_itbis_and_global_discount(self):
+        def change(root):
+            root.find('.//IndicadorMontoGravado').text = '1'
+            root.find('.//MontoItem').text = '118.00'
+            root.find('.//PrecioUnitarioItem').text = '118.00'
+            adjustments = etree.Element('DescuentosORecargos')
+            adjustment = etree.SubElement(adjustments, 'DescuentoORecargo')
+            for tag, text in (
+                ('NumeroLinea', '1'), ('TipoAjuste', 'D'), ('MontoDescuentooRecargo', '11.80'),
+                ('IndicadorFacturacionDescuentooRecargo', '1'),
+            ):
+                etree.SubElement(adjustment, tag).text = text
+            root.find('DetallesItems').addnext(adjustments)
+            root.find('.//MontoTotal').text = '106.20'
+        bill = self._create_bill(self._receive(change=change))
+        self.assertAlmostEqual(bill.amount_total, 106.2)
+        self.assertFalse(bill.l10n_do_edi_bill_warning)
+
+    def test_bill_entered_by_hand(self):
+        received = self._receive()
+        bill = self.env['account.move'].create({
+            'move_type': 'in_invoice', 'partner_id': self.partner_a.id, 'journal_id': self.purchase_journal.id,
+            'invoice_date': '2026-12-01', 'l10n_latam_document_type_id': self.doc_31.id,
+            'l10n_latam_document_number': '0000000001', 'invoice_line_ids': [(0, 0, {'name': 'a', 'price_unit': 100})],
+        })
+        self.assertEqual(self._create_bill(received), bill)
+
+    def test_new_supplier(self):
+        received = self._receive(change=lambda root: setattr(root.find('.//RNCEmisor'), 'text', '101010632'))
+        bill = self._create_bill(received)
+        self.assertRecordValues(bill.partner_id, [{'name': 'Peña & Hijos SRL', 'vat': '101010632'}])
+
+    def test_credit_note(self):
+        self._create_note_ranges()
+        invoice = self._invoice()
+        bill = self._create_bill(self._receive(move=invoice))
+        bill.action_post()
+        refund = self._create_bill(self._receive(move=self._credit_note(invoice)))
+        self.assertRecordValues(refund, [{
+            'move_type': 'in_refund', 'reversed_entry_id': bill.id, 'amount_total': 118.0, 'name': 'E34 0000000001'}])
+        debit = self._create_bill(self._receive(move=self._debit_note(invoice)))
+        self.assertRecordValues(debit, [{
+            'move_type': 'in_invoice', 'debit_origin_id': bill.id, 'amount_total': 59.0, 'name': 'E33 0000000001'}])

@@ -18,6 +18,7 @@
                        decoration-warning="state in ('to_check', 'in_process', 'not_found')"
                        decoration-danger="state == 'rejected'"/>
                 <field name="answer"/>
+                <field name="move_id"/>
                 <field name="environment" optional="hide"/>
                 <field name="company_id" groups="base.group_multi_company"/>
             </list>
@@ -30,6 +31,9 @@
         <field name="arch" type="xml">
             <form create="0" edit="0">
                 <header>
+                    <button name="action_create_bill" type="object" string="Create Bill" class="btn-primary"
+                            groups="account.group_account_invoice"
+                            invisible="move_id or state == 'rejected' or answer == 'rejected'"/>
                     <button name="action_approve" type="object" string="Approve"
                             groups="account.group_account_invoice"
                             confirm="This tells the supplier and the PRODUCTION environment of the DGII that you accept the e-CF. It cannot be changed."
@@ -58,6 +62,11 @@
                     <field name="error"/>
                 </div>
                 <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_bill" type="object" class="oe_stat_button" icon="fa-file-text-o" invisible="not move_id">
+                            <span class="o_stat_text">Bill</span>
+                        </button>
+                    </div>
                     <div class="oe_title"><h1><field name="encf"/></h1></div>
                     <group>
                         <group>
@@ -101,6 +110,7 @@
                 <field name="encf"/>
                 <field name="issuer_name"/>
                 <field name="issuer_rnc"/>
+                <filter name="without_bill" string="Without Bill" domain="[('move_id', '=', False), ('state', '!=', 'rejected')]"/>
                 <filter name="unconfirmed" string="Not Confirmed by the DGII" domain="[('state', 'not in', ('accepted', 'conditional'))]"/>
                 <filter name="unanswered" string="Without Answer" domain="[('answer', '=', False)]"/>
             </search>

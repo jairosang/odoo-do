@@ -2,12 +2,13 @@ import hashlib
 import logging
 import re
 from datetime import datetime
+from decimal import Decimal
 
 from psycopg2.errors import UniqueViolation
 
 from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
-from odoo.tools import BinaryBytes, mute_logger
+from odoo.tools import BinaryBytes, float_round, mute_logger
 
 from odoo.addons.l10n_do_edi.tools.dgii_client import LOOKUP_ENVIRONMENTS, DgiiError, DgiiRefused, DgiiUnavailable
 from odoo.addons.l10n_do_edi.tools.exchange import (
@@ -30,6 +31,18 @@ _logger = logging.getLogger(__name__)
 # Types that can be checked, with an official schema in data/xsd and a document type in l10n_do
 RECEIVED_TYPES = ('31', '32', '33', '34')
 UNCONFIRMED_STATES = ('to_check', 'in_process', 'not_found')
+# (IndicadorFacturacion, IndicadorBienoServicio) -> purchase tax in l10n_do. Others have no tax.
+PURCHASE_TAXES = {
+    ('1', '1'): 'tax_18_purch',
+    ('1', '2'): 'tax_18_purch_serv',
+    ('2', '1'): 'tax_16_purch',
+    ('2', '2'): 'tax_16_purch',
+    ('3', '1'): 'tax_0_purch',
+    ('3', '2'): 'tax_0_purch',
+    ('4', '1'): 'tax_0_purch',
+    ('4', '2'): 'tax_0_purch',
+}
+RATES = {'1': 18, '2': 16}
 
 
 def _parse_date(value):
@@ -105,6 +118,7 @@ class L10nDoEdiReceived(models.Model):
     answer_reached_dgii = fields.Boolean(readonly=True)
     can_answer = fields.Boolean(compute='_compute_can_answer')
 
+    move_id = fields.Many2one('account.move', "Bill", readonly=True, index='btree_not_null', ondelete='set null', copy=False)
 
     # The same number can be received again with other contents: anyone could send a false e-CF before the real one
     _unique_file = models.UniqueIndex(
@@ -120,9 +134,9 @@ class L10nDoEdiReceived(models.Model):
 
     @api.ondelete(at_uninstall=False)
     def _unlink_except_valid(self):
-        if any(received.state not in ('not_found', 'rejected') for received in self):
+        if any(received.state not in ('not_found', 'rejected') or received.move_id for received in self):
             raise UserError(self.env._(
-                "Only an e-CF that the DGII rejected or does not know can be deleted. "
+                "Only an e-CF without bill that the DGII rejected or does not know can be deleted. "
                 "The others must be kept for 10 years."))
 
     # -------------------------------------------------------------------------
@@ -384,3 +398,126 @@ class L10nDoEdiReceived(models.Model):
             received.invalidate_recordset()
         if received.answer_state == 'pending':
             received._process()
+
+    # -------------------------------------------------------------------------
+    # Vendor bill
+    # -------------------------------------------------------------------------
+
+    def action_open_bill(self):
+        self.ensure_one()
+        return {
+            'type': 'ir.actions.act_window',
+            'res_model': 'account.move',
+            'res_id': self.move_id.id,
+            'view_mode': 'form',
+        }
+
+    def action_create_bill(self):
+        """Create a draft bill, or link the one that was already entered by hand."""
+        self.ensure_one()
+        self._check_user()
+        self.sudo().lock_for_update()
+        self.invalidate_recordset(['move_id'])
+        if self.move_id:
+            return self.action_open_bill()
+        if self.state == 'rejected':
+            raise UserError(self.env._("The DGII rejected this e-CF, so it is not valid. Ask the supplier for another one."))
+        if self.answer == 'rejected':
+            raise UserError(self.env._("You rejected this e-CF."))
+        content = self.sudo().signed_xml.content
+        root = _read(content)
+        partner = self._get_partner(root)
+        move = self._find_bill(partner, self.encf)
+        if not move:
+            move = self.env['account.move'].with_company(self.company_id).create(self._get_bill_values(root, partner))
+            move.message_post(
+                body=self.env._("Created from the e-CF %s.", self.encf), attachments=[(self.filename, content)])
+        self.sudo().move_id = move
+        return self.action_open_bill()
+
+    def _get_partner(self, root):
+        rnc = self.issuer_rnc
+        numbers = [rnc, f'{rnc[0]}-{rnc[1:3]}-{rnc[3:8]}-{rnc[8:]}' if len(rnc) == 9 else f'{rnc[:3]}-{rnc[3:10]}-{rnc[10:]}']
+        Partner = self.env['res.partner']
+        partner = Partner.search([
+            ('vat', 'in', numbers), ('company_id', 'in', (False, self.company_id.id)), ('parent_id', '=', False)], limit=1)
+        return partner or Partner.create({
+            'name': self.issuer_name,
+            'is_company': True,
+            'country_id': self.env.ref('base.do').id,
+            'vat': rnc,
+            'street': root.findtext('Encabezado/Emisor/DireccionEmisor'),
+        })
+
+    def _find_bill(self, partner, encf):
+        return self.env['account.move'].search([
+            ('company_id', '=', self.company_id.id),
+            ('commercial_partner_id', '=', partner.commercial_partner_id.id),
+            ('move_type', 'in', ('in_invoice', 'in_refund')),
+            ('state', '!=', 'cancel'),
+            '|', ('name', '=', f'{encf[:3]} {encf[3:]}'), ('ref', '=', encf),
+        ], limit=1)
+
+    def _get_bill_values(self, root, partner):
+        journals = self.env['account.journal'].search([
+            *self.env['account.journal']._check_company_domain(self.company_id), ('type', '=', 'purchase')])
+        journal = journals.filtered('l10n_latam_use_documents')[:1] or journals[:1]
+        if not journal:
+            raise UserError(self.env._("Create a purchase journal first."))
+        code = self.encf[1:3]
+        due_date = root.findtext('Encabezado/IdDoc/FechaLimitePago')
+        values = {
+            'move_type': 'in_refund' if code == '34' else 'in_invoice',
+            'partner_id': partner.id,
+            'journal_id': journal.id,
+            'currency_id': self.env.ref('base.DOP').id,
+            'invoice_date': self.issue_date,
+            'date': self.issue_date,
+            'invoice_payment_term_id': False,
+            'invoice_date_due': _parse_date(due_date) if due_date else self.issue_date,
+            'invoice_line_ids': [(0, 0, line) for line in self._get_bill_lines(root)],
+        }
+        if journal.l10n_latam_use_documents:
+            values.update(l10n_latam_document_type_id=self.document_type_id.id, l10n_latam_document_number=self.encf[3:])
+        else:
+            values['ref'] = self.encf
+        corrected = root.findtext('InformacionReferencia/NCFModificado')
+        origin = corrected and self._find_bill(partner, corrected)
+        if origin:
+            values['reversed_entry_id' if code == '34' else 'debit_origin_id'] = origin.id
+        return values
+
+    def _get_bill_lines(self, root):
+        chart = self.env['account.chart.template'].with_company(self.company_id)
+        with_itbis = root.findtext('Encabezado/IdDoc/IndicadorMontoGravado') == '1'
+        price_digits = self.env['decimal.precision'].precision_get('Product Price')
+
+        def get_line(name, kind, tax_type, quantity, amount):
+            if with_itbis and tax_type in RATES:
+                amount = float(Decimal(str(amount)) / (1 + Decimal(RATES[tax_type]) / 100))
+            amount = float_round(amount, 2)
+            price = float_round(amount / quantity, price_digits)
+            if float_round(price * quantity, 2) != amount:  # the discount or the decimals do not allow the same total
+                name, quantity, price = f'{name} (x {quantity:g})', 1, amount
+            xmlid = PURCHASE_TAXES.get((tax_type, kind))
+            tax = xmlid and chart.ref(xmlid, raise_if_not_found=False)
+            return {'name': name, 'quantity': quantity, 'price_unit': price, 'tax_ids': [(6, 0, tax.ids if tax else [])]}
+
+        lines = []
+        for item in root.iterfind('DetallesItems/Item'):
+            name, description = item.findtext('NombreItem'), item.findtext('DescripcionItem')
+            lines.append(get_line(
+                '\n'.join(filter(None, [name, description])),
+                item.findtext('IndicadorBienoServicio'),
+                item.findtext('IndicadorFacturacion'),
+                float(item.findtext('CantidadItem')),
+                float(item.findtext('MontoItem')),
+            ))
+        for adjustment in root.iterfind('DescuentosORecargos/DescuentoORecargo'):
+            is_discount = adjustment.findtext('TipoAjuste') == 'D'
+            amount = float(adjustment.findtext('MontoDescuentooRecargo') or 0)
+            lines.append(get_line(
+                adjustment.findtext('DescripcionDescuentooRecargo')
+                or (self.env._("Discount") if is_discount else self.env._("Surcharge")),
+                '1', adjustment.findtext('IndicadorFacturacionDescuentooRecargo'), 1, -amount if is_discount else amount))
+        return lines

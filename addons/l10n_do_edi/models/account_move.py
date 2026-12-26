@@ -46,6 +46,8 @@ class AccountMove(models.Model):
     l10n_do_edi_environment = fields.Selection(
         string="DGII Environment", selection=ENVIRONMENTS, compute='_compute_l10n_do_edi_environment',
         help="Where the e-CF is sent: the one of the company until it is signed, which cannot be changed later")
+    l10n_do_edi_received_ids = fields.One2many('l10n_do_edi.received', 'move_id', string="Received e-CF")
+    l10n_do_edi_bill_warning = fields.Text(compute='_compute_l10n_do_edi_bill_warning')
     l10n_do_edi_is_note = fields.Boolean(compute='_compute_l10n_do_edi_is_note')
     l10n_do_edi_modification_code = fields.Selection(
         string="Correction Type",
@@ -132,6 +134,25 @@ class AccountMove(models.Model):
                 and not move._l10n_do_edi_is_burned()
                 and move.l10n_latam_document_type_id.code in SUPPORTED_TYPES
             )
+
+    @api.depends('l10n_do_edi_received_ids.state', 'amount_untaxed', 'line_ids.balance', 'state')
+    def _compute_l10n_do_edi_bill_warning(self):
+        for move in self:
+            received = move.sudo().l10n_do_edi_received_ids[:1]
+            warnings = []
+            if received and received.state not in VALID_STATES:
+                warnings.append(self.env._(
+                    "The DGII has not confirmed the e-CF of this bill, so it may be false. Check with the supplier before paying."))
+            if received:
+                # The e-CF does not subtract the withholdings, which are negative taxes
+                sign = -1 if move.move_type == 'in_refund' else 1
+                total = move.amount_untaxed + sign * sum(
+                    line.balance for line in move.line_ids if line.tax_line_id.amount > 0)
+                if abs(total - received.amount_total) > 1:  # each line may be rounded in another way
+                    warnings.append(self.env._(
+                        "The e-CF totals %(ecf)s and this bill %(bill)s before withholdings. Review its lines and taxes.",
+                        ecf=move.currency_id.format(received.amount_total), bill=move.currency_id.format(total)))
+            move.l10n_do_edi_bill_warning = '\n'.join(warnings)
 
     @api.depends('l10n_latam_document_type_id', 'journal_id', 'move_type', 'company_id')
     def _compute_l10n_do_edi_is_note(self):
