@@ -2,16 +2,20 @@
 
 > 🚧 **En construcción** 🚧
 >
-> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El entorno de desarrollo está listo, pero el módulo en sí aún no se ha escrito.
+> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera y firma facturas de crédito fiscal (tipo 31), pero aún no las envía a la DGII.
 
 Módulo de Odoo 20 para la facturación electrónica en la República Dominicana. Firmará digitalmente las facturas y las enviará a la Dirección General de Impuestos Internos (DGII), según lo exige la Ley 32-23.
 
 ## Alcance previsto
 
-1. Generar el XML del comprobante fiscal electrónico (e-CF) a partir de una factura publicada en Odoo.
-2. Firmar el XML con el certificado digital de la empresa (`.p12` / `.pfx`).
-3. Autenticarse en los servicios web de la DGII y enviar el e-CF firmado.
-4. Registrar en la factura la respuesta de la DGII (aceptado, aceptado condicional o rechazado).
+- [x] Numerar las facturas con los rangos de e-NCF autorizados por la DGII.
+- [x] Generar el XML del comprobante fiscal electrónico (e-CF) tipo 31 a partir de una factura publicada y validarlo con el esquema oficial.
+- [x] Firmar el XML con el certificado digital (`.p12` / `.pfx`).
+- [ ] Autenticarse en los servicios web de la DGII, enviar el e-CF firmado y registrar la respuesta en la factura (aceptado, aceptado condicional o rechazado).
+- [ ] Facturas de consumo (32), notas de débito (33) y notas de crédito (34).
+- [ ] Representación impresa con código QR.
+- [ ] Recibir e-CF de proveedores y aprobaciones comerciales mediante servicios web públicos, un requisito para certificarse.
+- [ ] Certificarse como emisor electrónico ante la DGII.
 
 ## Primeros pasos
 
@@ -43,11 +47,30 @@ Para ejecutar Odoo con `debugpy`, escuchando en el puerto 5678:
 docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 ```
 
+## Usar el módulo
+
+1. En **Aplicaciones**, actualiza la lista e instala *Dominican Republic - Electronic Invoicing (e-CF)*.
+2. Completa el RNC y la dirección de tu empresa, y activa **Usar documentos** en el diario de ventas.
+3. En **Facturación > Configuración > Ajustes**, sección *Dominican Electronic Invoicing (e-CF)*, agrega el certificado y los rangos de e-NCF.
+4. Publica una factura en DOP a un cliente con RNC y pulsa **Generate e-CF**. El XML firmado queda en la pestaña **e-CF**.
+
+Con el módulo instalado, no se puede publicar una factura con e-NCF si su número no está en un rango autorizado y vigente.
+
+## Pruebas
+
+```sh
+docker compose run --rm odoo odoo -d test_ecf -i l10n_do_edi \
+  --test-tags /l10n_do_edi --stop-after-init --no-http
+```
+
+Las pruebas crean su propio certificado y usan la base de datos `test_ecf`, separada de la tuya.
+
 ## Estructura del proyecto
 
 | Ruta | Contenido |
 | --- | --- |
 | `addons/` | Módulos de Odoo, montados en `/mnt/extra-addons` |
+| `addons/l10n_do_edi/` | Módulo de facturación electrónica |
 | `config/` | Configuración de Odoo |
 | `dev-secrets/` | Certificados locales para desarrollo (ignorados por git) |
 | `requirements.txt` | Dependencias adicionales de Python que se instalan en la imagen |

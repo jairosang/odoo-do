@@ -10,6 +10,7 @@
         'data/ecf_31_template.xml',
         'views/certificate_views.xml',
         'views/ncf_range_views.xml',
+        'views/account_move_views.xml',
         'views/res_config_settings_views.xml',
     ],
     'author': 'jairosang',
