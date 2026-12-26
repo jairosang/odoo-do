@@ -28,7 +28,7 @@ from odoo.addons.l10n_do_edi.tools.printed_invoice import (
     split_pages,
 )
 from odoo.addons.l10n_do_edi.tools.taxpayer_client import TaxpayerClient, TaxpayerError, TaxpayerRefused
-from odoo.addons.l10n_do_edi.tools.xml_signer import NS, parse_untrusted, sign_xml, verify_xml
+from odoo.addons.l10n_do_edi.tools.xml_signer import NS, get_signer, parse_untrusted, sign_xml, verify_xml
 
 from .ncf_range import TYPES_WITHOUT_EXPIRY
 from .queue import MAX_WAIT, RETRY_DELAYS, get_delay, get_next_try, process_queue
@@ -166,6 +166,9 @@ class L10nDoEdiDocument(models.Model):
     delivery_next_try = fields.Datetime(readonly=True, index='btree_not_null')
     receipt_xml = fields.Binary("Customer Receipt", attachment=True, readonly=True)
     receipt_filename = fields.Char(readonly=True)
+    customer_answer = fields.Selection(
+        selection=[('approved', "Approved"), ('rejected', "Rejected")], readonly=True)
+    customer_answer_reason = fields.Text(readonly=True)
 
     _unique_signed = models.UniqueIndex(
         "(move_id) WHERE state NOT IN ('error', 'rejected')",
@@ -531,6 +534,68 @@ class L10nDoEdiDocument(models.Model):
             self._notify_user(self.env._("e-CF not received by the customer"), error)
         else:
             self._schedule_delivery(get_delay(self.delivery_attempts))
+
+    @api.model
+    def _receive_approval(self, content):
+        """Handle the commercial approval, or rejection, sent by a customer through the public service.
+
+        Nothing proves who sent it, as the certificate belongs to a person: it is only shown to the user.
+
+        :return: why it is not valid, or None
+        """
+        try:
+            root = parse_untrusted(content)
+        except ValueError:
+            return "El archivo no es un XML válido."
+        if root.tag != 'ACECF':
+            return "El XML no es una aprobación comercial."
+        if not verify_xml(content):
+            return "La firma digital no es válida."
+        try:
+            self._check_schema(content, 'acecf')
+        except UserError:
+            return "El XML no cumple con el formato de aprobación comercial."
+        values = {node.tag: (node.text or '').strip() for node in root.find('DetalleAprobacionComercial')}
+        company = self.env['res.company']._l10n_do_edi_find(values['RNCEmisor'])
+        document = company and self.search([
+            ('company_id', '=', company.id),
+            ('encf', '=', values['eNCF'].upper()),
+            ('state', 'in', VALID_STATES),
+            ('environment', '=', company.l10n_do_edi_environment),
+        ], limit=1)
+        if not document or not document._matches_approval(values):
+            return "No existe un e-CF con estos datos."
+        document.lock_for_update()
+        document._set_customer_answer(content, values)
+        return None
+
+    def _matches_approval(self, values):
+        header = etree.fromstring(self.signed_xml.content).find('Encabezado')
+        return (
+            values['RNCComprador'] == header.findtext('Comprador/RNCComprador')
+            and Decimal(values['MontoTotal']) == Decimal(header.findtext('Totales/MontoTotal'))
+            and [int(part) for part in values['FechaEmision'].split('-')]
+            == [int(part) for part in header.findtext('Emisor/FechaEmision').split('-')]
+        )
+
+    def _set_customer_answer(self, content, values):
+        answer = 'approved' if values['Estado'] == '1' else 'rejected'
+        reason = answer == 'rejected' and values.get('DetalleMotivoRechazo') or False
+        if (answer, reason) == (self.customer_answer, self.customer_answer_reason):
+            return
+        self.write({'customer_answer': answer, 'customer_answer_reason': reason})
+        signer = get_signer(content)
+        if answer == 'approved':
+            message = self.env._("The customer approved the e-CF %(encf)s. Signed by %(signer)s.", encf=self.encf, signer=signer)
+        else:
+            message = self.env._(
+                "The customer rejected the e-CF %(encf)s: %(reason)s. Signed by %(signer)s.",
+                encf=self.encf, reason=reason or '-', signer=signer)
+        self.move_id.message_post(body=message, attachments=[(f"{values['RNCComprador']}{self.encf}_respuesta.xml", content)])
+        if answer == 'rejected':
+            self._notify_user(
+                self.env._("e-CF rejected by the customer"),
+                self.env._("%s If you agree, cancel the invoice with a credit note.", message))
 
     # -------------------------------------------------------------------------
     # Printed invoice

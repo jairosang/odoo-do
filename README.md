@@ -2,7 +2,7 @@
 
 > 🚧 **En construcción** 🚧
 >
-> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera, firma y envía a la DGII facturas de crédito fiscal (31) y de consumo (32), notas de débito (33) y notas de crédito (34), pero el envío solo se ha probado con una DGII simulada: falta probarlo con un certificado real.
+> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera, firma y envía a la DGII facturas de crédito fiscal (31) y de consumo (32), notas de débito (33) y notas de crédito (34), y recibe las de tus proveedores. Los intercambios con la DGII y con otras empresas solo se han probado con sistemas simulados: falta probarlos con un certificado real.
 
 Módulo de Odoo 20 para la facturación electrónica en la República Dominicana. Firmará digitalmente las facturas y las enviará a la Dirección General de Impuestos Internos (DGII), según lo exige la Ley 32-23.
 
@@ -14,7 +14,8 @@ Módulo de Odoo 20 para la facturación electrónica en la República Dominicana
 - [x] Facturas de consumo (32) con su resumen (RFCE) si son menores a RD$250,000, notas de débito (33) y notas de crédito (34).
 - [x] Representación impresa con código QR, según los modelos de la DGII.
 - [x] Autenticarse en los servicios web de la DGII, enviar el e-CF firmado y registrar la respuesta en la factura (aceptado, aceptado condicional o rechazado).
-- [ ] Recibir e-CF de proveedores y aprobaciones comerciales mediante servicios web públicos, un requisito para certificarse.
+- [x] Recibir e-CF de proveedores y aprobaciones comerciales mediante servicios web públicos, un requisito para certificarse.
+- [x] Entregar los e-CF aceptados a los clientes que también son electrónicos.
 - [ ] Certificarse como emisor electrónico ante la DGII.
 
 ## Primeros pasos
@@ -57,6 +58,30 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 6. Cuando la DGII la acepte, usa **Print** o **Send**: el PDF sigue el formato de la DGII e incluye el código QR.
 7. Para corregir una factura ya aceptada, usa los botones **Credit Note** o **Debit Note** de esa factura.
 
+### Recibir e-CF
+
+1. Los e-CF de tus proveedores aparecen en **Facturación > Proveedores > Received e-CFs**, con el XML original y el acuse de recibo firmado.
+2. Odoo consulta a la DGII si cada uno es válido. Mientras no lo confirme verás un aviso: cualquiera puede enviar un archivo a una dirección pública, y la firma sola no prueba quién lo hizo.
+3. **Create Bill** crea una factura de proveedor en borrador, o enlaza la que ya registraste a mano. Revisa las cuentas y los impuestos antes de confirmarla.
+4. **Approve** y **Reject** envían la aprobación o el rechazo comercial al proveedor y a la DGII. Es opcional y no se puede cambiar. Si no respondes, reportar la factura en el 606 equivale a aceptarla.
+
+Se reciben los tipos 31, 32, 33 y 34. Para recibir otros, como el 44 y el 45, agrega el esquema oficial en `data/xsd/`, el tipo de documento (`l10n_do` no los incluye) y el código en `RECEIVED_TYPES`.
+
+### Publicar los servicios
+
+La DGII y las demás empresas deben poder llegar a tu Odoo desde internet:
+
+| Servicio | Dirección |
+| --- | --- |
+| Recepción de e-CF | `https://tu-dominio/fe/recepcion/api/ecf` |
+| Aprobación comercial | `https://tu-dominio/fe/aprobacioncomercial/api/ecf` |
+
+- Pon Odoo detrás de un proxy inverso (nginx, Caddy, etc.) con HTTPS en el puerto 443 y un certificado SSL válido.
+- En `odoo.conf`, activa `proxy_mode = True` y limita `dbfilter` a una sola base de datos. Con varias, los servicios responden 404.
+- Limita en el proxy la cantidad de solicitudes a `/fe/` y su tamaño (5 MB). Si solo quieres exponer estos servicios, bloquea las demás rutas.
+- Sin un certificado digital vigente, el servicio de recepción responde 503 y no guarda nada.
+- Registra tu dominio (`https://tu-dominio`) ante la DGII. El servicio de autenticación es opcional y este módulo no lo ofrece.
+
 ### Reglas que aplica el módulo
 
 - **Comprador:** las facturas de crédito fiscal exigen el RNC. Las de consumo de RD$250,000 o más exigen RNC, cédula o pasaporte.
@@ -67,6 +92,8 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 - **Sin conexión:** si no hay respuesta de la DGII, Odoo sigue intentándolo en segundo plano. Mientras tanto puedes entregar el PDF, que incluye el aviso de contingencia. La DGII debe recibir el e-CF en un máximo de 72 horas; Odoo avisa al responsable de la factura a las 48.
 - **Respuesta perdida:** antes de reenviar, Odoo consulta si la DGII ya recibió el e-CF. En `certecf` esa consulta no existe para los e-CF completos, así que decides tú con **Retry Now**.
 - **Rechazos:** devuelve la factura a borrador, corrígela y envíala de nuevo. Si la DGII no permite reutilizar el e-NCF, la factura recibe otro número al publicarla.
+- **Clientes electrónicos:** en producción, Odoo entrega cada e-CF aceptado al sistema del cliente, si aparece en el directorio de la DGII, y lo reintenta hasta 4 días. En pruebas usa **Send to Customer's System (Test)**.
+- **Respuesta del cliente:** si rechaza un e-CF, la factura muestra el motivo y Odoo avisa a su responsable. No cambia nada más: si estás de acuerdo, emite una nota de crédito.
 - **PDF:** una factura publicada no se puede imprimir ni enviar hasta que la DGII la acepte, salvo sin conexión. El PDF toma sus datos del XML firmado. Los que se firman en el ambiente `testecf` indican que no tienen validez fiscal.
 - **Diseño del documento:** la vista previa de Odoo muestra el formato de la DGII. Solo cambian el logo, el color principal, la fuente y el tamaño del papel; las demás opciones no afectan a los e-CF.
 - **Varias páginas:** la división en páginas se decide al firmar, porque la DGII exige incluirla en el XML.
@@ -79,10 +106,10 @@ Con el módulo instalado, no se puede publicar una factura con e-NCF si su núme
 
 ```sh
 docker compose run --rm odoo odoo -d test_ecf -i l10n_do_edi \
-  --test-tags /l10n_do_edi --stop-after-init --no-http
+  --test-tags /l10n_do_edi --stop-after-init
 ```
 
-Las pruebas crean su propio certificado, simulan los servicios de la DGII y usan la base de datos `test_ecf`, separada de la tuya.
+Las pruebas crean su propio certificado, simulan los servicios de la DGII y de otras empresas, y usan la base de datos `test_ecf`, separada de la tuya.
 
 ## Estructura del proyecto
 

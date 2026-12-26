@@ -51,6 +51,11 @@
                 <div class="alert alert-warning" role="alert" invisible="not l10n_do_edi_bill_warning">
                     <field name="l10n_do_edi_bill_warning"/>
                 </div>
+                <div class="alert alert-warning" role="alert" invisible="not l10n_do_edi_customer_rejection">
+                    <strong>The customer rejected the e-CF: </strong>
+                    <field name="l10n_do_edi_customer_rejection" class="d-inline"/>
+                    <div>If you agree, cancel the invoice with a credit note.</div>
+                </div>
                 <div class="alert alert-danger" role="alert" invisible="l10n_do_edi_state not in ('error', 'rejected')">
                     <strong invisible="l10n_do_edi_state != 'error'">The e-CF could not be issued: </strong>
                     <strong invisible="l10n_do_edi_state != 'rejected'">The DGII rejected the e-CF. Reset the invoice to draft, correct it and send it again: </strong>
@@ -111,6 +116,7 @@
                             <field name="delivery_error" optional="show"/>
                             <field name="receipt_filename" column_invisible="True"/>
                             <field name="receipt_xml" widget="binary" filename="receipt_filename" optional="hide"/>
+                            <field name="customer_answer" optional="hide"/>
                             <field name="track_id" optional="hide"/>
                             <field name="next_try" optional="hide"/>
                             <field name="security_code"/>

@@ -47,6 +47,7 @@ class AccountMove(models.Model):
         string="DGII Environment", selection=ENVIRONMENTS, compute='_compute_l10n_do_edi_environment',
         help="Where the e-CF is sent: the one of the company until it is signed, which cannot be changed later")
     l10n_do_edi_can_deliver = fields.Boolean(compute='_compute_l10n_do_edi_delivery')
+    l10n_do_edi_customer_rejection = fields.Text(compute='_compute_l10n_do_edi_delivery')
     l10n_do_edi_received_ids = fields.One2many('l10n_do_edi.received', 'move_id', string="Received e-CF")
     l10n_do_edi_bill_warning = fields.Text(compute='_compute_l10n_do_edi_bill_warning')
     l10n_do_edi_is_note = fields.Boolean(compute='_compute_l10n_do_edi_is_note')
@@ -136,11 +137,14 @@ class AccountMove(models.Model):
                 and move.l10n_latam_document_type_id.code in SUPPORTED_TYPES
             )
 
-    @api.depends('l10n_do_edi_state', 'l10n_do_edi_document_ids.delivery_state')
+    @api.depends('l10n_do_edi_state', 'l10n_do_edi_document_ids.delivery_state', 'l10n_do_edi_document_ids.customer_answer',
+                 'l10n_do_edi_document_ids.customer_answer_reason')
     def _compute_l10n_do_edi_delivery(self):
         for move in self:
             document = move.sudo()._l10n_do_edi_get_document()
             move.l10n_do_edi_can_deliver = bool(document) and document._can_deliver()
+            move.l10n_do_edi_customer_rejection = (
+                document.customer_answer == 'rejected' and (document.customer_answer_reason or '-'))
 
     @api.depends('l10n_do_edi_received_ids.state', 'amount_untaxed', 'line_ids.balance', 'state')
     def _compute_l10n_do_edi_bill_warning(self):

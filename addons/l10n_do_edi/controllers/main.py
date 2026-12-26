@@ -20,6 +20,14 @@ class EcfController(http.Controller):
         status, answer = request.env['l10n_do_edi.received'].with_user(SUPERUSER_ID)._receive(content)
         return self._answer(status, answer)
 
+    @http.route('/fe/aprobacioncomercial/api/ecf', **ROUTE)
+    def receive_approval(self, **_kwargs):
+        content = self._get_file()
+        if not content:
+            return self._answer(400, "Falta el archivo XML en el campo \"xml\".")
+        error = request.env['l10n_do_edi.document'].with_user(SUPERUSER_ID)._receive_approval(content)
+        return self._answer(400 if error else 200, error or "OK")
+
     def _get_file(self):
         uploaded = {name.lower(): file for name, file in request.httprequest.files.items()}.get('xml')
         return uploaded and uploaded.read()

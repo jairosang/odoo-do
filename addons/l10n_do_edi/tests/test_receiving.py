@@ -9,8 +9,10 @@ from odoo.exceptions import AccessError, UserError
 from odoo.tests import Form, HttpCase, new_test_user, tagged
 from odoo.tools import mute_logger
 
+from odoo.addons.l10n_do_edi.tools.exchange import build_approval
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, verify_xml
 
+from . import fake_dgii
 from .common import EcfCase
 
 RECEPTION = '/fe/recepcion/api/ecf'
@@ -341,3 +343,38 @@ class TestReceiving(EcfCase, HttpCase):
         debit = self._create_bill(self._receive(move=self._debit_note(invoice)))
         self.assertRecordValues(debit, [{
             'move_type': 'in_invoice', 'debit_origin_id': bill.id, 'amount_total': 59.0, 'name': 'E33 0000000001'}])
+
+    # ---- Answers of our customers ----
+
+    def _make_approval(self, encf='E310000000001', total=118, reason=None):
+        now = fields.Datetime.now()
+        return self.sign_as_other(build_approval(
+            '131880738', '101850043', encf, fields.Date.to_date('2026-12-01'), total, now, reason))
+
+    def test_customer_answers(self):
+        move = self._invoice()
+        self._generate(move)
+        document = self._last_document(move)
+        response = self._post(self._make_approval(), APPROVAL)
+        self.assertEqual((response.status_code, response.text), (200, 'OK'))
+        self.assertEqual(document.customer_answer, 'approved')
+        self.assertFalse(move.l10n_do_edi_customer_rejection)
+        self.assertEqual(self._post(self._make_approval(reason='No llegó'), APPROVAL).status_code, 200)
+        self.assertEqual(move.l10n_do_edi_customer_rejection, 'No llegó')
+        self.assertRegex(move.activity_ids.note, 'No llegó')
+        self.assertTrue(move.message_ids.attachment_ids)
+        self._post(self._make_approval(reason='No llegó'), APPROVAL)
+        self.assertEqual(len(move.activity_ids), 1)
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+
+    def test_wrong_customer_answers(self):
+        move = self._invoice()
+        self.assertEqual(self._post(self._make_approval(), APPROVAL).status_code, 400)  # not sent yet
+        self._generate(move)
+        good = self._make_approval()
+        for content in (
+            b'hello', b'<ACECF/>', self._make_supplier_ecf(self._invoice()), good.replace(b'<Estado>1', b'<Estado>2'),
+            self._make_approval(total=117), self._make_approval(encf='E310000000099'),
+        ):
+            self.assertEqual(self._post(content, APPROVAL).status_code, 400, content[:300])
+        self.assertFalse(self._last_document(move).customer_answer)
