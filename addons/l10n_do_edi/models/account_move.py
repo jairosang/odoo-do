@@ -114,6 +114,7 @@ class AccountMove(models.Model):
                 move.state == 'posted'
                 and move.l10n_do_edi_state not in ISSUED_STATES
                 and bool(move.l10n_do_edi_encf)
+                and not move._l10n_do_edi_is_burned()
                 and move.l10n_latam_document_type_id.code in SUPPORTED_TYPES
             )
 
@@ -160,8 +161,11 @@ class AccountMove(models.Model):
     def _get_next_sequence_format(self):
         if not self._l10n_do_edi_has_encf():
             return super()._get_next_sequence_format()
-        number = int((self._get_last_sequence() or '0').split(' ')[-1]) + 1
+        number = int((self._get_last_sequence() or '0').split(' ')[-1])
         prefix = self.l10n_latam_document_type_id.doc_code_prefix
+        burned = self.env['l10n_do_edi.document']._get_burned_documents(self.company_id, prefix)[:1]
+        # The invoices that had the burned numbers may have got others
+        number = max(number, int(burned.encf[len(prefix):]) if burned else 0) + 1
         ranges = self.env['l10n_do_edi.ncf.range']._get_usable_ranges(
             self.company_id, self.l10n_latam_document_type_id, self.invoice_date or fields.Date.context_today(self))
         current_or_next = ranges.filtered(lambda r: r.last_number >= number)[:1]
@@ -187,9 +191,27 @@ class AccountMove(models.Model):
                     "Request more e-NCFs if needed, and add the range in Invoicing > Configuration > e-NCF Ranges.",
                     number=(move.name or '').replace(' ', ''), date=move.invoice_date,
                 ))
+            burned = self.env['l10n_do_edi.document']._get_burned_documents(
+                move.company_id, move.l10n_latam_document_type_id.doc_code_prefix)
+            if move.l10n_do_edi_encf in burned.mapped('encf'):
+                raise UserError(self.env._(
+                    "%s was rejected by the DGII and cannot be used again.", move.l10n_do_edi_encf))
             if move.l10n_do_edi_is_note:
                 move._l10n_do_edi_check_note()
         return posted
+
+    def _l10n_do_edi_is_burned(self):
+        """Whether the DGII rejected this invoice and does not allow using its number again."""
+        self.ensure_one()
+        return any(
+            document.number_burned and document.encf == self.l10n_do_edi_encf
+            for document in self.l10n_do_edi_document_ids)
+
+    def button_draft(self):
+        burned = self.filtered(lambda move: move._l10n_do_edi_is_burned())
+        result = super().button_draft()
+        burned.name = False  # to get another number when posting again
+        return result
 
     @api.ondelete(at_uninstall=False)
     def _unlink_except_l10n_do_edi_sent(self):

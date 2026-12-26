@@ -113,6 +113,40 @@ class TestSending(EcfCase):
         self.assertEqual([d['encf'] for d in self.dgii.received], ['E310000000001'] * 2)
         self.assertEqual(move.l10n_do_edi_document_ids.sorted('id').mapped('state'), ['rejected', 'accepted'])
 
+    def test_rejected_with_a_used_number(self):
+        for move in (self._invoice(), self._consumer()):
+            with self.subTest(type=move.l10n_latam_document_type_id.code):
+                prefix = move.name[:3]
+                self.dgii.result = fake_dgii.REJECTED
+                self._send(move)
+                self.assertEqual(move.l10n_do_edi_state, 'rejected')
+                self.assertFalse(move.l10n_do_edi_can_send)
+                with self.assertRaises(UserError), self.cr.savepoint():
+                    move.action_l10n_do_edi_send()
+
+                move.button_draft()
+                self.assertFalse(move.name)
+                other = self._invoice(l10n_latam_document_type_id=move.l10n_latam_document_type_id.id)
+                self.assertEqual(other.name, f'{prefix} 0000000002')
+                move.action_post()
+                self.assertEqual(move.name, f'{prefix} 0000000003')
+                self.dgii.result = fake_dgii.ACCEPTED
+                self.assertTrue(move.l10n_do_edi_can_send)
+                self._send(move)
+                self.assertEqual(move.l10n_do_edi_state, 'accepted')
+                self.assertEqual(
+                    move.l10n_do_edi_document_ids.sorted('id').mapped('encf'),
+                    [f'{prefix}0000000001', f'{prefix}0000000003'])
+
+    def test_used_number_is_never_assigned_again(self):
+        self.dgii.result = fake_dgii.REJECTED
+        move, _document = self._send()
+        move.button_draft()
+        with self.assertRaisesRegex(UserError, 'rejected'), self.cr.savepoint():
+            self._invoice(name='E31 0000000001')
+        with self.assertRaisesRegex(UserError, 'delete'), self.cr.savepoint():
+            move.unlink()
+
     # ---- Failures ----
 
     def test_outage(self):

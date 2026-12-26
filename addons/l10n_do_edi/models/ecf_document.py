@@ -408,6 +408,16 @@ class L10nDoEdiDocument(models.Model):
         except UserError:
             return None  # reported when processing the document
 
+    @api.model
+    def _get_burned_documents(self, company, prefix):
+        """Documents whose number can never be used again, the last number first."""
+        return self.sudo().search([
+            ('company_id', '=', company.id),
+            ('number_burned', '=', True),
+            ('encf', '=like', f'{prefix}%'),
+            ('environment', '=', company.l10n_do_edi_environment),
+        ], order='encf desc')
+
     # -------------------------------------------------------------------------
     # Printed invoice
     # -------------------------------------------------------------------------
