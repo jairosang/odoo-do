@@ -1,0 +1,9 @@
+__pycache__/
+*.pyc
+.env
+dev-secrets/
+*.p12
+*.pfx
+*.pem
+odoo.conf
+.vscode

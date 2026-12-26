@@ -1,0 +1,33 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: odoo
+      POSTGRES_PASSWORD: odoo
+      POSTGRES_DB: postgres
+    volumes: [db-data:/var/lib/postgresql/data]
+    ports: ["5432:5432"]          # optional: lets you connect from TablePlus/psql on the host
+
+  odoo:
+    build: { context: ., target: dev }
+    depends_on: [db]
+    ports: ["8069:8069", "5678:5678"]
+    environment:
+      HOST: db
+      USER: odoo
+      PASSWORD: odoo
+      TZ: America/Santo_Domingo
+    volumes:
+      - ./addons:/mnt/extra-addons
+      - ./config:/etc/odoo
+      - ./dev-secrets:/mnt/dev-secrets:ro
+      - odoo-data:/var/lib/odoo
+    command: odoo --dev=all
+
+  mailpit:
+    image: axllent/mailpit
+    ports: ["8025:8025"]
+
+volumes:
+  db-data:
+  odoo-data:
