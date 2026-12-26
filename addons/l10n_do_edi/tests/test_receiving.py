@@ -179,6 +179,69 @@ class TestReceiving(EcfCase, HttpCase):
         unknown.action_retry()
         unknown.unlink()
 
+    # ---- Our answer ----
+
+    def test_approve(self):
+        self.dgii.directory['101850043'] = self.peer.addresses
+        received = self._receive()
+        received.action_approve()
+        self.assertRecordValues(received, [{
+            'answer': 'approved', 'answer_state': 'sent', 'error': False, 'next_try': False, 'can_answer': False}])
+        [(filename, content)] = self.dgii.approvals
+        self.assertEqual(filename, '131880738E310000000001.xml')
+        self.assertEqual(self.peer.received, [('/facturas' + APPROVAL, filename, content)])
+        self._assert_values(etree.fromstring(content), {
+            'RNCEmisor': '101850043', 'eNCF': 'E310000000001', 'FechaEmision': '01-12-2026', 'MontoTotal': '118.00',
+            'RNCComprador': '131880738', 'Estado': '1', 'DetalleMotivoRechazo': None})
+        with self.assertRaises(UserError):
+            received.action_approve()
+
+    def test_reject(self):
+        self.dgii.directory['101850043'] = self.peer.addresses
+        received = self._receive()
+        action = received.action_reject()
+        wizard = self.env[action['res_model']].with_context(action['context']).create({'reason': '  '})
+        with self.assertRaises(UserError):  # it would be an approval
+            wizard.action_reject()
+        self.assertFalse(self.dgii.approvals)
+        wizard.reason = 'Mercancía <no> recibida'
+        wizard.action_reject()
+        self.assertEqual(received.answer, 'rejected')
+        self._assert_values(etree.fromstring(self.dgii.approvals[0][1]), {
+            'Estado': '2', 'DetalleMotivoRechazo': 'Mercancía <no> recibida'})
+
+    def test_answer_needs_confirmation(self):
+        received = self._receive(state=None)
+        with self.assertRaises(UserError):
+            received.action_approve()
+
+    def test_answer_refused(self):
+        received = self._receive()
+        self.dgii.approval_answer = {'mensaje': ['No requerida para este tipo de e-CF'], 'estado': 'Rechazada', 'codigo': '2'}
+        received.action_approve()
+        self.assertEqual(received.answer_state, 'refused')
+        self.assertRegex(received.error, 'No requerida para este tipo')
+        self.assertFalse(self.peer.received)
+        self.assertTrue(received.can_answer)
+
+    def test_answer_supplier_down(self):
+        self.dgii.directory['101850043'] = self.peer.addresses
+        received = self._receive()
+        self.peer.failure = requests.ConnectTimeout()
+        received.action_approve()
+        self.assertEqual(received.answer_state, 'pending')
+        self.peer.failure = None
+        self._run_job(received)
+        self.assertEqual(received.answer_state, 'sent')
+        self.assertEqual(len(self.dgii.approvals), 1)  # the DGII already had it
+        self.assertEqual(len(self.peer.received), 1)
+
+    def test_answer_supplier_not_in_directory(self):
+        received = self._receive()
+        received.action_approve()
+        self.assertEqual(received.answer_state, 'sent')
+        self.assertRegex(received.error, 'not in its directory')
+
     # ---- Bill ----
 
     # ---- Answers of our customers ----

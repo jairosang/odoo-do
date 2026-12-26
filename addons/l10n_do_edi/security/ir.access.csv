@@ -10,3 +10,4 @@ access_received_user,Received e-CF user,l10n_do_edi.received,account.group_accou
 access_received_readonly,Received e-CF readonly,l10n_do_edi.received,account.group_account_readonly,r,
 access_received_manager,Received e-CF manager,l10n_do_edi.received,account.group_account_manager,rd,
 received_company_rule,Received e-CF multi-company,l10n_do_edi.received,,crud,"[('company_id', 'in', company_ids)]"
+access_reject_user,Reject e-CF,l10n_do_edi.reject,account.group_account_invoice,crud,

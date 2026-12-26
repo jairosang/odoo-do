@@ -9,14 +9,16 @@ from odoo import api, fields, models
 from odoo.exceptions import AccessError, UserError
 from odoo.tools import BinaryBytes, mute_logger
 
-from odoo.addons.l10n_do_edi.tools.dgii_client import LOOKUP_ENVIRONMENTS, DgiiError, DgiiUnavailable
+from odoo.addons.l10n_do_edi.tools.dgii_client import LOOKUP_ENVIRONMENTS, DgiiError, DgiiRefused, DgiiUnavailable
 from odoo.addons.l10n_do_edi.tools.exchange import (
     BAD_SIGNATURE,
     BAD_SPECIFICATION,
     DUPLICATED,
     WRONG_BUYER,
+    build_approval,
     build_receipt,
 )
+from odoo.addons.l10n_do_edi.tools.taxpayer_client import TaxpayerClient, TaxpayerError, TaxpayerRefused
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, get_signer, parse_untrusted, verify_xml
 
 from .ecf_document import DGII_TIMEZONE, VALID_STATES
@@ -82,15 +84,39 @@ class L10nDoEdiReceived(models.Model):
         readonly=True,
         help="What the DGII answers about this e-CF",
     )
-    error = fields.Text(readonly=True, help="What happened in the last attempt to contact the DGII")
+    error = fields.Text(readonly=True, help="What happened in the last attempt to contact the DGII or the supplier")
     attempts = fields.Integer(readonly=True)
     next_try = fields.Datetime(readonly=True, index='btree_not_null', help="When Odoo will try again")
     waiting_since = fields.Datetime(readonly=True)
+
+    answer = fields.Selection(
+        string="Our Answer",
+        selection=[('approved', "Approved"), ('rejected', "Rejected")],
+        readonly=True,
+        help="Commercial approval or rejection. If you send none, reporting the bill in the 606 counts as approval",
+    )
+    answer_state = fields.Selection(
+        selection=[('pending', "Pending"), ('sent', "Sent"), ('refused', "Refused by the DGII")],
+        readonly=True,
+    )
+    answer_reason = fields.Char("Rejection Reason", readonly=True)
+    answer_xml = fields.Binary("Signed Answer", attachment=True, readonly=True)
+    answer_filename = fields.Char(readonly=True)
+    answer_reached_dgii = fields.Boolean(readonly=True)
+    can_answer = fields.Boolean(compute='_compute_can_answer')
 
 
     # The same number can be received again with other contents: anyone could send a false e-CF before the real one
     _unique_file = models.UniqueIndex(
         "(company_id, environment, issuer_rnc, encf, checksum)", "This e-CF was already received.")
+
+    @api.depends('state', 'answer_state', 'environment')
+    def _compute_can_answer(self):
+        for received in self:
+            # The certification environment does not tell the state of an e-CF
+            is_valid = received.state in VALID_STATES or (
+                received.environment not in LOOKUP_ENVIRONMENTS and received.state == 'to_check')
+            received.can_answer = is_valid and received.answer_state in (False, 'refused')
 
     @api.ondelete(at_uninstall=False)
     def _unlink_except_valid(self):
@@ -238,16 +264,20 @@ class L10nDoEdiReceived(models.Model):
             lambda received: received._process(), lambda received: received._schedule(60))
 
     def _process(self):
-        """Do what is pending: ask the DGII about the e-CF."""
+        """Do what is pending: ask the DGII about the e-CF, or send our answer."""
         self.ensure_one()
         try:
             client = self.company_id._l10n_do_edi_get_client(self.environment)
-            if self.state in UNCONFIRMED_STATES:
+            if self.answer_state == 'pending':
+                self._send_answer(client)
+            elif self.state in UNCONFIRMED_STATES:
                 self._check(client)
         except DgiiUnavailable as error:
             self._postpone(self.env._("The DGII could not be reached (%s).", error))
         except DgiiError as error:
             self._postpone(self.env._("The DGII gave an unexpected answer: %s", error))
+        except TaxpayerError as error:
+            self._postpone(self.env._("The system of the supplier could not be used (%s).", error))
         except UserError as error:
             self._postpone(str(error))
 
@@ -266,6 +296,29 @@ class L10nDoEdiReceived(models.Model):
             return self._postpone(False)
         return self._finish()
 
+    def _send_answer(self, client):
+        filename = f'{self.company_id._l10n_do_edi_get_rnc()}{self.encf}.xml'
+        content = self.answer_xml.content
+        if not self.answer_reached_dgii:
+            try:
+                client.send_approval(filename, content)
+            except DgiiRefused as error:
+                return self._finish(
+                    answer_state='refused', error=self.env._("The DGII refused the answer: %s", error))
+            self.answer_reached_dgii = True
+        if self.environment not in LOOKUP_ENVIRONMENTS:
+            return self._finish(answer_state='sent')
+        addresses = client.find_taxpayer(self.issuer_rnc)
+        if not addresses:
+            return self._finish(answer_state='sent', error=self.env._(
+                "The DGII received the answer, but the supplier is not in its directory. Tell them yourself."))
+        try:
+            TaxpayerClient(addresses, client.sign).send_approval(filename, content)
+        except TaxpayerRefused as error:
+            return self._finish(answer_state='sent', error=self.env._(
+                "The DGII received the answer, but the system of the supplier refused it: %s", error))
+        return self._finish(answer_state='sent')
+
     # -------------------------------------------------------------------------
     # Actions
     # -------------------------------------------------------------------------
@@ -280,4 +333,54 @@ class L10nDoEdiReceived(models.Model):
         self._check_user()
         for received in self.sudo():
             received.lock_for_update()
+            received._process()
+
+    def action_approve(self):
+        self._check_user()
+        self._answer()
+
+    def action_reject(self):
+        self.ensure_one()
+        self._check_user()
+        return {
+            'type': 'ir.actions.act_window',
+            'name': self.env._("Reject e-CF"),
+            'res_model': 'l10n_do_edi.reject',
+            'view_mode': 'form',
+            'target': 'new',
+            'context': {'default_received_id': self.id},
+        }
+
+    def _answer(self, reason=None):
+        """Sign our approval, or our rejection if there is a `reason`, and send it."""
+        self.ensure_one()
+        received = self.sudo()
+        received.lock_for_update()
+        received.invalidate_recordset()
+        if not received.can_answer:
+            raise UserError(self.env._(
+                "Only an e-CF confirmed by the DGII can be answered, and the answer cannot be changed."))
+        company = received.company_id
+        rnc = company._l10n_do_edi_get_rnc()
+        content = self._build_signed(company._l10n_do_edi_get_certificate(required=True), 'acecf', build_approval(
+            received.issuer_rnc, rnc, received.encf, received.issue_date, received.amount_total,
+            datetime.now(DGII_TIMEZONE), reason))
+        filename = f'{rnc}{received.encf}_respuesta.xml'
+        received.write({
+            'answer': 'rejected' if reason else 'approved',
+            'answer_state': 'pending',
+            'answer_reason': reason,
+            'answer_xml': BinaryBytes(content, filename=filename),
+            'answer_filename': filename,
+            'attempts': 0,
+            'waiting_since': False,
+            'error': False,
+        })
+        # The background job takes it over if this process stops
+        received._schedule(5)
+        if self.env['account.move']._can_commit():
+            self.env.cr.commit()
+            received.lock_for_update()
+            received.invalidate_recordset()
+        if received.answer_state == 'pending':
             received._process()

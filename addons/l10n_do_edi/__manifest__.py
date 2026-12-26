@@ -11,6 +11,7 @@
         'data/ir_cron_data.xml',
         'views/certificate_views.xml',
         'views/ncf_range_views.xml',
+        'wizard/reject_ecf_views.xml',
         'views/received_ecf_views.xml',
         'views/account_move_views.xml',
         'views/report_invoice.xml',

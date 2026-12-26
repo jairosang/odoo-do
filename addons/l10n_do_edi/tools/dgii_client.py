@@ -3,6 +3,7 @@
 It knows nothing about Odoo. Every failure is raised as one of the exceptions below, whose text is
 the detail given by the DGII or by the network.
 """
+import re
 from dataclasses import dataclass, field
 
 import requests
@@ -122,6 +123,25 @@ class DgiiClient:
         result = self._get_result(response)
         result.total = self._get_json(response).get('montoTotal')
         return result
+
+    def send_approval(self, filename, content):
+        """Report whether we accept an e-CF of another taxpayer."""
+        data = self._get_json(self._call(
+            'POST', ECF_HOST, 'aprobacioncomercial/api/aprobacioncomercial', files=self._get_files(filename, content)))
+        code = str(data.get('codigo')) if isinstance(data, dict) else ''
+        if code == '2':
+            raise DgiiRefused(self._get_message(data))
+        if code != '1':
+            raise DgiiError(self._get_message(data))
+
+    def find_taxpayer(self, rnc):
+        """Addresses of the services of an electronic taxpayer, or None."""
+        data = self._get_json(self._call(
+            'GET', ECF_HOST, 'consultadirectorio/api/consultas/obtenerdirectorioporrnc', params={'RNC': rnc}))
+        items = data if isinstance(data, list) else [data]
+        return next((
+            item for item in items
+            if isinstance(item, dict) and re.sub(r'\D', '', str(item.get('rnc') or '')) == rnc), None)
 
     # ---- Requests ----
 

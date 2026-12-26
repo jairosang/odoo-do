@@ -17,6 +17,7 @@
                        decoration-success="state in ('accepted', 'conditional')"
                        decoration-warning="state in ('to_check', 'in_process', 'not_found')"
                        decoration-danger="state == 'rejected'"/>
+                <field name="answer"/>
                 <field name="environment" optional="hide"/>
                 <field name="company_id" groups="base.group_multi_company"/>
             </list>
@@ -29,9 +30,20 @@
         <field name="arch" type="xml">
             <form create="0" edit="0">
                 <header>
+                    <button name="action_approve" type="object" string="Approve"
+                            groups="account.group_account_invoice"
+                            confirm="This tells the supplier and the PRODUCTION environment of the DGII that you accept the e-CF. It cannot be changed."
+                            confirm-label="Approve"
+                            invisible="not can_answer or environment != 'ecf'"/>
+                    <button name="action_approve" type="object" string="Approve (Test)"
+                            groups="account.group_account_invoice"
+                            invisible="not can_answer or environment == 'ecf'"/>
+                    <button name="action_reject" type="object" string="Reject"
+                            groups="account.group_account_invoice"
+                            invisible="not can_answer"/>
                     <button name="action_retry" type="object" string="Check Now"
                             groups="account.group_account_invoice"
-                            invisible="state not in ('to_check', 'in_process', 'not_found')"/>
+                            invisible="answer_state != 'pending' and state not in ('to_check', 'in_process', 'not_found')"/>
                     <field name="state" widget="statusbar" statusbar_visible="to_check,accepted"/>
                 </header>
                 <div class="alert alert-warning" role="alert" invisible="state not in ('to_check', 'in_process', 'not_found')">
@@ -67,6 +79,14 @@
                             <field name="next_try" invisible="not next_try"/>
                             <field name="company_id" groups="base.group_multi_company"/>
                         </group>
+                        <group string="Our Answer" invisible="not answer">
+                            <field name="can_answer" invisible="1"/>
+                            <field name="answer"/>
+                            <field name="answer_state"/>
+                            <field name="answer_reason" invisible="not answer_reason"/>
+                            <field name="answer_filename" invisible="1"/>
+                            <field name="answer_xml" widget="binary" filename="answer_filename"/>
+                        </group>
                     </group>
                 </sheet>
             </form>
@@ -82,6 +102,7 @@
                 <field name="issuer_name"/>
                 <field name="issuer_rnc"/>
                 <filter name="unconfirmed" string="Not Confirmed by the DGII" domain="[('state', 'not in', ('accepted', 'conditional'))]"/>
+                <filter name="unanswered" string="Without Answer" domain="[('answer', '=', False)]"/>
             </search>
         </field>
     </record>
