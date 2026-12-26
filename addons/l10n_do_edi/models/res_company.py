@@ -1,4 +1,6 @@
-from odoo import fields, models
+import re
+
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from odoo.addons.l10n_do_edi.tools.dgii_client import DgiiClient
@@ -36,3 +38,16 @@ class ResCompany(models.Model):
     def _l10n_do_edi_get_client(self, environment):
         certificate = self.sudo()._l10n_do_edi_get_certificate(required=True)
         return DgiiClient(environment, lambda root: self.env['l10n_do_edi.document']._sign(root, certificate))
+
+    def _l10n_do_edi_get_rnc(self):
+        self.ensure_one()
+        return re.sub(r'\D', '', self.partner_id._get_all_identifiers().get('DO_RNC') or '')
+
+    @api.model
+    def _l10n_do_edi_find(self, rnc=None):
+        """The company with this RNC, or the main one among those with a certificate."""
+        companies = self.sudo().search([('account_fiscal_country_id.code', '=', 'DO')])
+        if rnc:
+            return companies.filtered(lambda company: company._l10n_do_edi_get_rnc() == rnc)[:1]
+        return companies.filtered(
+            lambda company: company._l10n_do_edi_get_rnc() and company._l10n_do_edi_get_certificate())[:1]

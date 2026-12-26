@@ -3,6 +3,8 @@ from . import res_company
 from . import res_config_settings
 from . import ncf_range
 from . import ecf_document
+from . import received_ecf
 from . import account_move
 from . import account_move_send
 from . import ir_actions_report
+from . import ir_http

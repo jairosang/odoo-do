@@ -29,6 +29,7 @@ from odoo.addons.l10n_do_edi.tools.printed_invoice import (
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
 
 from .ncf_range import TYPES_WITHOUT_EXPIRY
+from .queue import RETRY_DELAYS, get_delay
 from .res_company import ENVIRONMENTS
 
 _logger = logging.getLogger(__name__)
@@ -61,8 +62,6 @@ ISSUED_STATES = ('signed', 'in_process', *VALID_STATES)
 # Without connection, e-CFs can be delivered if the DGII receives them within this time
 CONTINGENCY_PERIOD = timedelta(hours=72)
 CONTINGENCY_WARNING = timedelta(hours=48)
-# Minutes between attempts, the last one being repeated
-RETRY_DELAYS = (1, 1, 2, 5, 10, 30, 60)
 
 
 @functools.lru_cache(maxsize=None)
@@ -140,6 +139,7 @@ class L10nDoEdiDocument(models.Model):
     next_try = fields.Datetime(readonly=True, index='btree_not_null', help="When Odoo will contact the DGII again")
     offline_since = fields.Datetime(readonly=True, help="First failed connection, while there is no answer")
     deadline_warned = fields.Boolean(readonly=True)
+
 
     _unique_signed = models.UniqueIndex(
         "(move_id) WHERE state NOT IN ('error', 'rejected')",
@@ -344,7 +344,7 @@ class L10nDoEdiDocument(models.Model):
     def _postpone(self, error):
         """Try again later, waiting longer each time."""
         self.write({'error': error, 'attempts': self.attempts + 1})
-        self._schedule(RETRY_DELAYS[min(self.attempts, len(RETRY_DELAYS)) - 1])
+        self._schedule(get_delay(self.attempts))
         if (
             self.state == 'signed'
             and not self.deadline_warned

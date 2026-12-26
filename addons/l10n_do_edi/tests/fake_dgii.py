@@ -41,6 +41,10 @@ class FakeDgii:
         self.logins = 0
         self.received = []  # files of e-CFs and summaries: dicts with path, filename, content, encf, code, result
         self.requests = []  # paths
+        self.directory = {}  # RNC -> addresses
+        self.issued = {}  # (RNC, e-NCF, security code) -> answer about e-CFs of other taxpayers
+        self.approvals = []  # files
+        self.approval_answer = {'mensaje': ['OK'], 'estado': 'Aprobación comercial aprobada', 'codigo': '1'}
         self._failures = []
 
     def fail(self, path, failure, processed=False, times=1):
@@ -96,6 +100,17 @@ class FakeDgii:
                 {'trackId': d['track_id'], 'estado': d['result']['estado'], 'fechaRecepcion': '26-12-2026'}
                 for d in self.received if d['encf'] == query['encf'] and d['rnc'] == query['rncemisor']
             ]
+        if not is_consumer_host and path == 'consultaestado/api/consultas/estado' and environment != 'certecf':
+            key = query['rncemisor'], query['ncfelectronico'], query['codigoseguridad']
+            return 200, self.issued.get(key, {'codigo': 0, 'estado': 'No encontrado', 'montoTotal': 0})
+        if not is_consumer_host and path == 'consultadirectorio/api/consultas/obtenerdirectorioporrnc':
+            found = self.directory.get(query['rnc'])
+            return 200, [{'nombre': 'X', 'rnc': query['rnc'], **found}] if found else []
+        if not is_consumer_host and path == 'aprobacioncomercial/api/aprobacioncomercial':
+            filename, content = self._get_file(headers, body)
+            assert verify_xml(content)
+            self.approvals.append((filename, content))
+            return 200, self.approval_answer
         if is_consumer_host and path == 'recepcionfc/api/recepcion/ecf':
             document = self._receive(parts.path, headers, body, 'RFCE')
             return 200, {**document['result'], 'encf': document['encf']}
@@ -127,3 +142,44 @@ class FakeDgii:
         }
         self.received.append(document)
         return document
+
+
+class FakeTaxpayer:
+    """Services of another electronic taxpayer, at https://otro.example/facturas."""
+
+    host = 'otro.example'
+    addresses = {
+        'urlRecepcion': 'https://otro.example/facturas/',
+        'urlAceptacion': 'https://otro.example/facturas/fe/aprobacioncomercial/api/ecf',
+        'urlOpcional': '',
+    }
+
+    def __init__(self):
+        self.reset()
+
+    def reset(self):
+        self.received = []  # path, filename, content
+        self.requires_login = False
+        self.failure = None  # exception, or tuple of status and body
+        self.make_receipt = None  # function of the e-CF
+
+    def handle(self, method, url, headers, body):
+        path = urlsplit(url).path
+        if self.failure:
+            if isinstance(self.failure, Exception):
+                raise self.failure
+            return self.failure
+        if path == '/facturas/fe/autenticacion/api/semilla' and method == 'GET':
+            return 200, SEED
+        if path == '/facturas/fe/autenticacion/api/validacioncertificado':
+            assert verify_xml(FakeDgii._get_file(self, headers, body)[1])
+            return 200, {'token': 'peer', 'expira': '', 'expedido': ''}
+        if self.requires_login and headers.get('Authorization') != 'Bearer peer':
+            return 401, b''
+        filename, content = FakeDgii._get_file(self, headers, body)
+        self.received.append((path, filename, content))
+        if path == '/facturas/fe/recepcion/api/ecf':
+            return 200, self.make_receipt(etree.fromstring(content))
+        if path == '/facturas/fe/aprobacioncomercial/api/ecf':
+            return 200, b'OK'
+        return 404, b''

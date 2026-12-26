@@ -1,6 +1,6 @@
 {
     'name': 'Dominican Republic - Electronic Invoicing (e-CF)',
-    'summary': 'Generate, sign and send electronic fiscal documents (e-CF) to the DGII',
+    'summary': 'Generate, sign, send and receive electronic fiscal documents (e-CF)',
     'countries': ['do'],
     'version': '1.0',
     'category': 'Accounting/Localizations/EDI',
@@ -11,6 +11,7 @@
         'data/ir_cron_data.xml',
         'views/certificate_views.xml',
         'views/ncf_range_views.xml',
+        'views/received_ecf_views.xml',
         'views/account_move_views.xml',
         'views/report_invoice.xml',
         'views/res_config_settings_views.xml',

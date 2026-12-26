@@ -1,20 +1,22 @@
+import base64
 import json
+import socket
 from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 import requests
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+from cryptography.hazmat.primitives.asymmetric import padding, rsa
 from cryptography.hazmat.primitives.serialization import pkcs12
 from lxml import etree
 
 from odoo.tools import BinaryBytes
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
-from odoo.addons.l10n_do_edi.tools.xml_signer import verify_xml
+from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml, verify_xml
 
-from .fake_dgii import FakeDgii
+from .fake_dgii import FakeDgii, FakeTaxpayer
 
 
 def make_pkcs12(password='test', valid_from_days=-10, valid_to_days=10):
@@ -42,20 +44,34 @@ def make_pkcs12(password='test', valid_from_days=-10, valid_to_days=10):
     )
 
 
+def make_signer():
+    """Function signing an XML element with a certificate that is not in Odoo, as another taxpayer does."""
+    key, certificate, _others = pkcs12.load_key_and_certificates(make_pkcs12(), b'test')
+    certificate_b64 = base64.b64encode(certificate.public_bytes(serialization.Encoding.DER)).decode()
+    return lambda root: sign_xml(root, certificate_b64, lambda data: base64.b64encode(
+        key.sign(data, padding.PKCS1v15(), hashes.SHA256())).decode())
+
+
 class L10nDoEdiCommon(AccountTestInvoicingCommon):
     """With a simulated DGII, to never reach the real one."""
 
     _test_user_groups = None
     dgii = FakeDgii()
+    peer = FakeTaxpayer()
 
     @classmethod
     def _request_handler(cls, s, r, /, **kw):
-        if not r.url.startswith(('https://ecf.dgii.gov.do/', 'https://fc.dgii.gov.do/')):
+        if r.url.startswith(('https://ecf.dgii.gov.do/', 'https://fc.dgii.gov.do/')):
+            server = cls.dgii
+        elif r.url.startswith(f'https://{cls.peer.host}/'):
+            server = cls.peer
+        else:
             return super()._request_handler(s, r, **kw)
-        status, body = cls.dgii.handle(r.method, r.url, r.headers, r.body)
+        status, body = server.handle(r.method, r.url, r.headers, r.body)
         response = requests.Response()
         response.status_code = status
         response._content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        response._content_consumed = True
         response.request, response.url = r, r.url
         return response
 
@@ -65,6 +81,8 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
         super().setUpClass()
         cls.dgii.reset()
         cls.startClassPatcher(patch('odoo.addons.l10n_do_edi.models.account_move.sleep'))
+        cls.startClassPatcher(patch(
+            'socket.getaddrinfo', cls._make_getaddrinfo(socket.getaddrinfo)))
         cls.company = cls.company_data['company']
         cls.company.write({
             'name': 'Mi Compañía & Asociados SRL',
@@ -95,8 +113,17 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
         cls.tax_tip = chart.ref('tax_tip_sale')
         cls.tax_18_of_10 = chart.ref('tax_18_of_10')
 
+    @classmethod
+    def _make_getaddrinfo(cls, original):
+        def getaddrinfo(host, *args, **kwargs):
+            if host == cls.peer.host:
+                return [(socket.AF_INET, socket.SOCK_STREAM, 6, '', ('8.8.8.8', 443))]
+            return original(host, *args, **kwargs)
+        return getaddrinfo
+
     def setUp(self):
         super().setUp()
+        self.peer.reset()
         self.dgii.reset()  # its data must be undone between tests, as the database
 
     @classmethod
@@ -178,6 +205,7 @@ class EcfCase(L10nDoEdiCommon):
     def setUpClass(cls):
         super().setUpClass()
         cls.certificate = cls._create_certificate()
+        cls.sign_as_other = staticmethod(make_signer())
 
     def _last_document(self, move):
         return move.l10n_do_edi_document_ids.sorted('id')[-1:]
@@ -199,3 +227,20 @@ class EcfCase(L10nDoEdiCommon):
 
     def _assert_values(self, root, expected):
         self.assertEqual({tag: root.findtext('.//' + tag) for tag in expected}, expected)
+
+    def _make_supplier_ecf(self, move=None, encf=None, change=None):
+        """An e-CF of partner_a to our company, made by exchanging the parties of one of ours.
+
+        :param change: function modifying the XML before it is signed
+        :return: the signed file
+        """
+        root = self._generate(move or self._invoice())
+        root.remove(root.find(f'{{{NS}}}Signature'))
+        root.find('.//RNCEmisor').text = '101850043'
+        root.find('.//RazonSocialEmisor').text = 'Peña & Hijos SRL'
+        root.find('.//RNCComprador').text = '131880738'
+        if encf:
+            root.find('.//eNCF').text = encf
+        if change:
+            change(root)
+        return self.sign_as_other(root)

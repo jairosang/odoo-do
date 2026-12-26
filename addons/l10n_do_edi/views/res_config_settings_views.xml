@@ -15,6 +15,11 @@
                         <button name="%(l10n_do_edi.certificate_action)d" type="action" string="Certificates" icon="oi-arrow-right" class="btn-link" groups="base.group_system"/>
                         <button name="%(l10n_do_edi.ncf_range_action)d" type="action" string="e-NCF Ranges" icon="oi-arrow-right" class="btn-link"/>
                     </setting>
+                    <setting string="Receive e-CFs" help="Register this address with the DGII for reception and for commercial approvals. Others send e-CFs and answers to it.">
+                        <field name="l10n_do_edi_public_url"/>
+                        <field name="l10n_do_edi_is_public" invisible="1"/>
+                        <div class="text-warning" invisible="l10n_do_edi_is_public">It must be reachable from the internet and start with https://</div>
+                    </setting>
                 </block>
             </block>
         </field>

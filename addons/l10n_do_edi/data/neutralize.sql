@@ -6,3 +6,7 @@ UPDATE l10n_do_edi_document
    SET environment = 'testecf',
        next_try = NULL
  WHERE state IN ('signed', 'in_process');
+
+UPDATE l10n_do_edi_received
+   SET next_try = NULL,
+       environment = 'testecf';

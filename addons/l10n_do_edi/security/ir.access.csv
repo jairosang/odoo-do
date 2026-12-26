@@ -6,3 +6,7 @@ ncf_range_company_rule,e-NCF range multi-company,l10n_do_edi.ncf.range,,crud,"[(
 access_document_user,e-CF user,l10n_do_edi.document,account.group_account_invoice,r,
 access_document_readonly,e-CF readonly,l10n_do_edi.document,account.group_account_readonly,r,
 document_company_rule,e-CF multi-company,l10n_do_edi.document,,crud,"[('company_id', 'in', company_ids)]"
+access_received_user,Received e-CF user,l10n_do_edi.received,account.group_account_invoice,r,
+access_received_readonly,Received e-CF readonly,l10n_do_edi.received,account.group_account_readonly,r,
+access_received_manager,Received e-CF manager,l10n_do_edi.received,account.group_account_manager,rd,
+received_company_rule,Received e-CF multi-company,l10n_do_edi.received,,crud,"[('company_id', 'in', company_ids)]"

@@ -1,4 +1,4 @@
-from odoo import fields, models
+from odoo import api, fields, models
 from odoo.exceptions import UserError
 
 from odoo.addons.l10n_do_edi.tools.dgii_client import DgiiError, DgiiUnavailable
@@ -12,6 +12,15 @@ class ResConfigSettings(models.TransientModel):
         readonly=False,
         required=True,
     )
+
+    l10n_do_edi_public_url = fields.Char("Address of Your Services", compute='_compute_l10n_do_edi_public_url')
+    l10n_do_edi_is_public = fields.Boolean(compute='_compute_l10n_do_edi_public_url')
+
+    @api.depends('company_id')
+    def _compute_l10n_do_edi_public_url(self):
+        url = self.env['ir.config_parameter'].sudo().get_str('web.base.url')
+        self.l10n_do_edi_public_url = url
+        self.l10n_do_edi_is_public = url.startswith('https://')
 
     def action_l10n_do_edi_test_connection(self):
         """Log in to the DGII with the certificate, without sending any document."""
