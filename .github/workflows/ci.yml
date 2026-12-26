@@ -1,0 +1,58 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write  # GitHub makes it read-only in pull requests from forks
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test-and-publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      IMAGE: ghcr.io/${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Build the production image
+        run: docker build --file dockerfile --target prod --tag odoo-do:ci .
+
+      - name: Start the database
+        run: |
+          docker network create ci
+          docker run --detach --name db --network ci \
+            --env POSTGRES_USER=odoo --env POSTGRES_PASSWORD=odoo --env POSTGRES_DB=postgres postgres:16
+
+      # The tests simulate the DGII and other companies, and create their own certificate: there are no secrets
+      - name: Run the tests
+        run: |
+          set -o pipefail
+          docker run --rm --network ci \
+            --env HOST=db --env USER=odoo --env PASSWORD=odoo --env TZ=America/Santo_Domingo \
+            odoo-do:ci odoo -d test_ecf -i l10n_do_edi \
+            --test-tags /l10n_do_edi --stop-after-init 2>&1 | tee test.log
+          # Odoo also succeeds when it finds no tests
+          grep -Eq ' 0 failed, 0 error\(s\) of [1-9][0-9]* tests' test.log
+
+      # The same image that passed the tests
+      - name: Publish the image
+        if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main'
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          for tag in "sha-${GITHUB_SHA::12}" latest; do
+            docker tag odoo-do:ci "$IMAGE:$tag"
+            docker push "$IMAGE:$tag"
+          done

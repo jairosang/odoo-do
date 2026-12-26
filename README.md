@@ -134,6 +134,17 @@ docker compose run --rm odoo odoo -d test_ecf -i l10n_do_edi \
 
 Las pruebas crean su propio certificado, simulan los servicios de la DGII y de otras empresas, y usan la base de datos `test_ecf`, separada de la tuya.
 
+## Integración continua
+
+En cada push a `main` y en cada pull request, GitHub Actions (`.github/workflows/ci.yml`) construye la imagen de producción y ejecuta las pruebas con ella. No necesita secretos: la DGII está simulada.
+
+Si las pruebas pasan en `main`, publica esa misma imagen, con el módulo incluido:
+
+- `ghcr.io/jairosang/odoo-do:latest`
+- `ghcr.io/jairosang/odoo-do:sha-<commit>`, para fijar una versión o volver a una anterior
+
+Todavía no se instala en ningún servidor. Al hacerlo, respalda la base de datos y actualiza el módulo (`odoo -d <base> -u l10n_do_edi --stop-after-init`) antes de iniciar la versión nueva.
+
 ## Estructura del proyecto
 
 | Ruta | Contenido |
@@ -141,6 +152,7 @@ Las pruebas crean su propio certificado, simulan los servicios de la DGII y de o
 | `addons/` | Módulos de Odoo, montados en `/mnt/extra-addons` |
 | `addons/l10n_do_edi/` | Módulo de facturación electrónica |
 | `config/` | Configuración de Odoo |
+| `.github/workflows/` | Integración continua |
 | `dev-secrets/` | Certificados locales para desarrollo (ignorados por git) |
 | `requirements.txt` | Dependencias adicionales de Python que se instalan en la imagen |
 

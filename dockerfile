@@ -10,3 +10,7 @@ FROM base AS dev
 USER root
 RUN pip3 install --no-cache-dir --break-system-packages debugpy
 USER odoo
+
+# The image that runs on a server, with the modules inside. The dev one mounts them instead.
+FROM base AS prod
+COPY addons /mnt/extra-addons
