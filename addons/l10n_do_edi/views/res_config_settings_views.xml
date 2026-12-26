@@ -12,6 +12,7 @@
                     </setting>
                     <setting string="Certificate and Numbers" help="What you need before generating e-CFs">
                         <button name="%(l10n_do_edi.certificate_action)d" type="action" string="Certificates" icon="oi-arrow-right" class="btn-link" groups="base.group_system"/>
+                        <button name="%(l10n_do_edi.ncf_range_action)d" type="action" string="e-NCF Ranges" icon="oi-arrow-right" class="btn-link"/>
                     </setting>
                 </block>
             </block>

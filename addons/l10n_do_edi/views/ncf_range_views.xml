@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ncf_range_view_list" model="ir.ui.view">
+        <field name="name">l10n_do_edi.ncf.range.list</field>
+        <field name="model">l10n_do_edi.ncf.range</field>
+        <field name="arch" type="xml">
+            <list editable="bottom">
+                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="document_type_id" options="{'no_create': True}"/>
+                <field name="first_number" options="{'format': false}"/>
+                <field name="last_number" options="{'format': false}"/>
+                <field name="expiry_date"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="ncf_range_action" model="ir.actions.act_window">
+        <field name="name">e-NCF Ranges</field>
+        <field name="res_model">l10n_do_edi.ncf.range</field>
+        <field name="view_mode">list</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">Add the e-NCFs authorized by the DGII</p>
+            <p>Invoices take their number from these ranges.</p>
+        </field>
+    </record>
+
+    <menuitem id="ncf_range_menu"
+              action="ncf_range_action"
+              parent="account.account_invoicing_menu"
+              groups="account.group_account_manager"
+              sequence="50"/>
+</odoo>
