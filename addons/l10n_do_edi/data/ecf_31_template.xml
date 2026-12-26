@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Order of the tags as in data/xsd/ecf_31.xsd. Empty tags are removed after rendering. -->
+    <template id="ecf_31">
+        <ECF>
+            <Encabezado>
+                <Version>1.0</Version>
+                <IdDoc>
+                    <TipoeCF t-out="document_code"/>
+                    <eNCF t-out="encf"/>
+                    <FechaVencimientoSecuencia t-out="range_expiry_date"/>
+                    <IndicadorMontoGravado t-if="totals['has_itbis']">0</IndicadorMontoGravado>
+                    <TipoIngresos>01</TipoIngresos>
+                    <TipoPago t-out="payment_type"/>
+                    <FechaLimitePago t-out="payment_due_date"/>
+                </IdDoc>
+                <Emisor>
+                    <RNCEmisor t-out="issuer['rnc']"/>
+                    <RazonSocialEmisor t-out="issuer['name']"/>
+                    <DireccionEmisor t-out="issuer['address']"/>
+                    <FechaEmision t-out="issue_date"/>
+                </Emisor>
+                <Comprador>
+                    <RNCComprador t-out="buyer['rnc']"/>
+                    <RazonSocialComprador t-out="buyer['name']"/>
+                    <DireccionComprador t-out="buyer['address']"/>
+                </Comprador>
+                <Totales>
+                    <t t-if="totals['has_itbis']">
+                        <MontoGravadoTotal t-out="totals['base']"/>
+                        <MontoGravadoI1 t-out="totals['base_by_type'].get(1)"/>
+                        <MontoGravadoI2 t-out="totals['base_by_type'].get(2)"/>
+                        <MontoGravadoI3 t-out="totals['base_by_type'].get(3)"/>
+                    </t>
+                    <MontoExento t-out="totals['exempt']"/>
+                    <t t-if="totals['has_itbis']">
+                        <ITBIS1 t-if="1 in totals['base_by_type']">18</ITBIS1>
+                        <ITBIS2 t-if="2 in totals['base_by_type']">16</ITBIS2>
+                        <ITBIS3 t-if="3 in totals['base_by_type']">0</ITBIS3>
+                        <TotalITBIS t-out="totals['itbis']"/>
+                        <TotalITBIS1 t-out="totals['itbis_by_type'].get(1)"/>
+                        <TotalITBIS2 t-out="totals['itbis_by_type'].get(2)"/>
+                        <TotalITBIS3 t-out="totals['itbis_by_type'].get(3)"/>
+                    </t>
+                    <MontoTotal t-out="totals['total']"/>
+                </Totales>
+            </Encabezado>
+            <DetallesItems>
+                <Item t-foreach="lines" t-as="line">
+                    <NumeroLinea t-out="line['number']"/>
+                    <IndicadorFacturacion t-out="line['itbis_type']"/>
+                    <NombreItem t-out="line['name']"/>
+                    <IndicadorBienoServicio t-out="line['kind']"/>
+                    <DescripcionItem t-out="line['description']"/>
+                    <CantidadItem t-out="line['quantity']"/>
+                    <PrecioUnitarioItem t-out="line['price_unit']"/>
+                    <t t-if="line['discount']">
+                        <DescuentoMonto t-out="line['discount']"/>
+                        <TablaSubDescuento>
+                            <SubDescuento>
+                                <TipoSubDescuento>$</TipoSubDescuento>
+                                <MontoSubDescuento t-out="line['discount']"/>
+                            </SubDescuento>
+                        </TablaSubDescuento>
+                    </t>
+                    <MontoItem t-out="line['amount']"/>
+                </Item>
+            </DetallesItems>
+            <FechaHoraFirma t-out="FechaHoraFirma"/>
+        </ECF>
+    </template>
+</odoo>

@@ -4,6 +4,9 @@ from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools import SQL
 
+# Document types whose XML can be generated. The others are only numbered.
+SUPPORTED_TYPES = ('31',)
+
 
 class AccountMove(models.Model):
     _inherit = 'account.move'
@@ -17,7 +20,16 @@ class AccountMove(models.Model):
         "Another invoice already has this e-NCF.",
     )
 
+    l10n_do_edi_document_ids = fields.One2many('l10n_do_edi.document', 'move_id', string="e-CF Documents", copy=False)
     l10n_do_edi_encf = fields.Char("e-NCF", compute='_compute_l10n_do_edi_encf')
+    l10n_do_edi_state = fields.Selection(
+        string="e-CF Status",
+        selection=[('error', "Error"), ('signed', "Signed")],
+        compute='_compute_l10n_do_edi_state',
+        store=True,
+    )
+    l10n_do_edi_error = fields.Text(compute='_compute_l10n_do_edi_error')
+    l10n_do_edi_can_generate = fields.Boolean(compute='_compute_l10n_do_edi_can_generate')
 
     # -------------------------------------------------------------------------
     # Computes
@@ -44,6 +56,33 @@ class AccountMove(models.Model):
         for move in self:
             has_encf = move._l10n_do_edi_has_encf() and move._l10n_do_edi_get_number()
             move.l10n_do_edi_encf = move.name.replace(' ', '') if has_encf else False
+
+    @api.depends('l10n_do_edi_document_ids.state')
+    def _compute_l10n_do_edi_state(self):
+        for move in self:
+            states = move.l10n_do_edi_document_ids.mapped('state')
+            move.l10n_do_edi_state = 'signed' if 'signed' in states else 'error' if states else False
+
+    @api.depends('l10n_do_edi_state', 'l10n_do_edi_document_ids.error')
+    def _compute_l10n_do_edi_error(self):
+        for move in self:
+            last_document = move.l10n_do_edi_document_ids.sorted('id')[-1:]
+            move.l10n_do_edi_error = move.l10n_do_edi_state == 'error' and last_document.error
+
+    @api.depends('state', 'l10n_do_edi_state', 'l10n_do_edi_encf')
+    def _compute_l10n_do_edi_can_generate(self):
+        for move in self:
+            move.l10n_do_edi_can_generate = (
+                move.state == 'posted'
+                and move.l10n_do_edi_state != 'signed'
+                and bool(move.l10n_do_edi_encf)
+                and move.l10n_latam_document_type_id.code in SUPPORTED_TYPES
+            )
+
+    @api.depends('l10n_do_edi_state')
+    def _compute_show_reset_to_draft_button(self):
+        super()._compute_show_reset_to_draft_button()
+        self.filtered(lambda move: move.l10n_do_edi_state == 'signed').show_reset_to_draft_button = False
 
     # -------------------------------------------------------------------------
     # Numbering
@@ -91,3 +130,19 @@ class AccountMove(models.Model):
                     number=(move.name or '').replace(' ', ''), date=move.invoice_date,
                 ))
         return posted
+
+    # -------------------------------------------------------------------------
+    # e-CF
+    # -------------------------------------------------------------------------
+
+    def action_l10n_do_edi_generate(self):
+        self.check_access('write')
+        for move in self:
+            move.lock_for_update()
+            if not move.l10n_do_edi_can_generate:
+                raise UserError(self.env._(
+                    "An e-CF can only be generated once, for a posted invoice of type %s.", ', '.join(SUPPORTED_TYPES)))
+            self.env['l10n_do_edi.document']._generate(move)
+
+    def _is_draft_disabled(self):
+        return super()._is_draft_disabled() or self.l10n_do_edi_state == 'signed'

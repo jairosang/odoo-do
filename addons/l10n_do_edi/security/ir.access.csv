@@ -3,3 +3,6 @@ access_ncf_range_user,e-NCF range user,l10n_do_edi.ncf.range,account.group_accou
 access_ncf_range_readonly,e-NCF range readonly,l10n_do_edi.ncf.range,account.group_account_readonly,r,
 access_ncf_range_manager,e-NCF range manager,l10n_do_edi.ncf.range,account.group_account_manager,crud,
 ncf_range_company_rule,e-NCF range multi-company,l10n_do_edi.ncf.range,,crud,"[('company_id', 'in', company_ids)]"
+access_document_user,e-CF user,l10n_do_edi.document,account.group_account_invoice,r,
+access_document_readonly,e-CF readonly,l10n_do_edi.document,account.group_account_readonly,r,
+document_company_rule,e-CF multi-company,l10n_do_edi.document,,crud,"[('company_id', 'in', company_ids)]"
