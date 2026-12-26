@@ -20,10 +20,17 @@
                 </div>
             </xpath>
             <xpath expr="//notebook" position="inside">
-                <page id="l10n_do_edi_tab" string="e-CF" invisible="not l10n_do_edi_encf">
+                <page id="l10n_do_edi_tab" string="e-CF" invisible="not l10n_do_edi_encf and not l10n_do_edi_is_note">
                     <group>
                         <field name="l10n_do_edi_encf"/>
                         <field name="l10n_do_edi_state" invisible="not l10n_do_edi_state"/>
+                        <field name="l10n_do_edi_is_note" invisible="1"/>
+                        <field name="l10n_do_edi_modification_code"
+                               invisible="not l10n_do_edi_is_note"
+                               readonly="state != 'draft'"/>
+                        <field name="l10n_do_edi_modification_reason"
+                               invisible="not l10n_do_edi_is_note"
+                               readonly="state != 'draft'"/>
                     </group>
                     <field name="l10n_do_edi_document_ids" readonly="1">
                         <list>

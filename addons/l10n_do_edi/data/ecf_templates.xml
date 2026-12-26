@@ -9,6 +9,7 @@
                     <TipoeCF t-out="document_code"/>
                     <eNCF t-out="encf"/>
                     <FechaVencimientoSecuencia t-out="range_expiry_date"/>
+                    <IndicadorNotaCredito t-out="late_credit_note"/>
                     <IndicadorMontoGravado t-if="totals['has_itbis']">0</IndicadorMontoGravado>
                     <TipoIngresos>01</TipoIngresos>
                     <TipoPago t-out="payment_type"/>
@@ -67,6 +68,12 @@
                     <MontoItem t-out="line['amount']"/>
                 </Item>
             </DetallesItems>
+            <InformacionReferencia t-if="reference">
+                <NCFModificado t-out="reference['encf']"/>
+                <FechaNCFModificado t-out="reference['date']"/>
+                <CodigoModificacion t-out="reference['code']"/>
+                <RazonModificacion t-out="reference['reason']"/>
+            </InformacionReferencia>
             <FechaHoraFirma t-out="FechaHoraFirma"/>
         </ECF>
     </template>

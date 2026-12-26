@@ -12,6 +12,7 @@
         'views/ncf_range_views.xml',
         'views/account_move_views.xml',
         'views/res_config_settings_views.xml',
+        'wizard/account_move_reversal_views.xml',
     ],
     'author': 'jairosang',
     'license': 'LGPL-3',

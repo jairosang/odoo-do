@@ -182,6 +182,7 @@ class L10nDoEdiDocument(models.Model):
             raise UserError(self.env._("%s is not in an authorized and current range.", move.l10n_do_edi_encf))
 
         code = move.l10n_latam_document_type_id.code
+        origin = move._l10n_do_edi_get_origin()
         due_date = move.invoice_date_due
         on_credit = bool(due_date and due_date > move.invoice_date)
         lines, totals = self._get_lines_and_totals(move)
@@ -189,6 +190,7 @@ class L10nDoEdiDocument(models.Model):
             'document_code': code,
             'encf': move.l10n_do_edi_encf,
             'range_expiry_date': _date(ncf_range.expiry_date) if code not in TYPES_WITHOUT_EXPIRY else None,
+            'late_credit_note': int(move._l10n_do_edi_is_late_credit_note()) if code == '34' else None,
             'payment_type': 2 if on_credit else 1,
             'payment_due_date': _date(due_date) if on_credit else None,
             'issue_date': _date(move.invoice_date),
@@ -196,6 +198,12 @@ class L10nDoEdiDocument(models.Model):
             'buyer': self._get_buyer(move),
             'lines': lines,
             'totals': totals,
+            'reference': {
+                'encf': origin.l10n_do_edi_encf,
+                'date': _date(origin.invoice_date),
+                'code': move.l10n_do_edi_modification_code,
+                'reason': _text(move.l10n_do_edi_modification_reason, 90),
+            } if origin else None,
         })
 
     @api.model
@@ -207,7 +215,10 @@ class L10nDoEdiDocument(models.Model):
             'name': _text(partner.name, 150),
             'address': self._get_address(partner),
         }
+        # Notes follow the rules of the invoice they correct, directly or through a debit note
         invoice = move
+        while origin := invoice._l10n_do_edi_get_origin():
+            invoice = origin
         if invoice.l10n_latam_document_type_id.code != '32':
             buyer['rnc'] = self._get_rnc(partner)
             return buyer

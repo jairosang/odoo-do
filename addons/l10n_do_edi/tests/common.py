@@ -122,6 +122,30 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
         cls._create_range(1, 100, document_type=cls.doc_33)
         cls._create_range(1, 100, expiry=False, document_type=cls.doc_34)
 
+    @classmethod
+    def _credit_note(cls, origin, date='2026-12-10', post=True, modify=False, **kwargs):
+        """Credit note created with the wizard, as a user does."""
+        wizard = cls.env['account.move.reversal'].with_context(
+            active_model='account.move', active_ids=origin.ids,
+        ).create({'journal_id': origin.journal_id.id, 'date': date, **kwargs})
+        wizard.modify_moves() if modify else wizard.refund_moves()
+        note = origin.reversal_move_ids.sorted('id')[-1:]
+        if post and note.state == 'draft':
+            note.action_post()
+        return note
+
+    @classmethod
+    def _debit_note(cls, origin, date='2026-12-10', price=50.0, post=True, reason=False):
+        wizard = cls.env['account.debit.note'].with_context(
+            active_model='account.move', active_ids=origin.ids,
+        ).create({'date': date, 'copy_lines': False, 'reason': reason})
+        note = cls.env['account.move'].browse(wizard.create_debit()['res_id'])
+        note.invoice_line_ids = [(0, 0, {
+            'name': 'Mora', 'price_unit': price, 'quantity': 1, 'tax_ids': [(6, 0, cls.tax_18.ids)]})]
+        if post:
+            note.action_post()
+        return note
+
 
 class EcfCase(L10nDoEdiCommon):
     """With a certificate, to generate and read signed files."""

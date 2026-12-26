@@ -2,7 +2,7 @@
 
 > 🚧 **En construcción** 🚧
 >
-> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera y firma facturas de crédito fiscal (tipo 31), pero aún no las envía a la DGII.
+> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera y firma facturas de crédito fiscal (31) y de consumo (32), notas de débito (33) y notas de crédito (34), pero aún no las envía a la DGII.
 
 Módulo de Odoo 20 para la facturación electrónica en la República Dominicana. Firmará digitalmente las facturas y las enviará a la Dirección General de Impuestos Internos (DGII), según lo exige la Ley 32-23.
 
@@ -11,8 +11,8 @@ Módulo de Odoo 20 para la facturación electrónica en la República Dominicana
 - [x] Numerar las facturas con los rangos de e-NCF autorizados por la DGII.
 - [x] Generar el XML del comprobante fiscal electrónico (e-CF) tipo 31 a partir de una factura publicada y validarlo con el esquema oficial.
 - [x] Firmar el XML con el certificado digital (`.p12` / `.pfx`).
+- [x] Facturas de consumo (32) con su resumen (RFCE) si son menores a RD$250,000, notas de débito (33) y notas de crédito (34).
 - [ ] Autenticarse en los servicios web de la DGII, enviar el e-CF firmado y registrar la respuesta en la factura (aceptado, aceptado condicional o rechazado).
-- [ ] Facturas de consumo (32), notas de débito (33) y notas de crédito (34).
 - [ ] Representación impresa con código QR.
 - [ ] Recibir e-CF de proveedores y aprobaciones comerciales mediante servicios web públicos, un requisito para certificarse.
 - [ ] Certificarse como emisor electrónico ante la DGII.
@@ -52,7 +52,17 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 1. En **Aplicaciones**, actualiza la lista e instala *Dominican Republic - Electronic Invoicing (e-CF)*.
 2. Completa el RNC y la dirección de tu empresa, y activa **Usar documentos** en el diario de ventas.
 3. En **Facturación > Configuración > Ajustes**, sección *Dominican Electronic Invoicing (e-CF)*, agrega el certificado y los rangos de e-NCF.
-4. Publica una factura en DOP a un cliente con RNC y pulsa **Generate e-CF**. El XML firmado queda en la pestaña **e-CF**.
+4. Publica una factura en DOP y pulsa **Generate e-CF**. El XML firmado queda en la pestaña **e-CF**.
+5. Para corregir una factura ya firmada, usa los botones **Credit Note** o **Debit Note** de esa factura.
+
+### Reglas que aplica el módulo
+
+- **Comprador:** las facturas de crédito fiscal exigen el RNC. Las de consumo de RD$250,000 o más exigen RNC, cédula o pasaporte.
+- **Resumen:** las facturas de consumo menores a RD$250,000 generan dos archivos firmados. La DGII recibe solo el resumen; la factura completa debe conservarse 10 años.
+- **Notas:** el documento original debe estar firmado, y las notas de crédito no pueden sumar más que su total.
+- **Notas de crédito después de 30 días:** no se pueden publicar si incluyen ITBIS, porque la DGII no permite devolverlo. Consulta con tu contador cómo emitirlas.
+
+Todavía no se admiten otras monedas, propina legal, ISC, retenciones ni notas sobre comprobantes en papel (B01, B02).
 
 Con el módulo instalado, no se puede publicar una factura con e-NCF si su número no está en un rango autorizado y vigente.
 

@@ -5,7 +5,12 @@ from odoo.exceptions import UserError
 from odoo.tools import SQL
 
 # Document types whose XML can be generated. The others are only numbered.
-SUPPORTED_TYPES = ('31', '32')
+SUPPORTED_TYPES = ('31', '32', '33', '34')
+# Type of the note -> types it can correct
+CORRECTED_TYPES = {
+    '33': ('31', '32'),
+    '34': ('31', '32', '33'),
+}
 
 
 class AccountMove(models.Model):
@@ -30,6 +35,21 @@ class AccountMove(models.Model):
     )
     l10n_do_edi_error = fields.Text(compute='_compute_l10n_do_edi_error')
     l10n_do_edi_can_generate = fields.Boolean(compute='_compute_l10n_do_edi_can_generate')
+    l10n_do_edi_is_note = fields.Boolean(compute='_compute_l10n_do_edi_is_note')
+    l10n_do_edi_modification_code = fields.Selection(
+        string="Correction Type",
+        help="Reason of the credit or debit note, as reported to the DGII",
+        selection=[
+            ('1', "1 - Cancels the original document"),
+            ('2', "2 - Corrects the text"),
+            ('3', "3 - Corrects the amounts"),
+        ],
+        compute='_compute_l10n_do_edi_modification_code',
+        store=True,
+        readonly=False,
+        copy=False,
+    )
+    l10n_do_edi_modification_reason = fields.Char("Correction Reason", size=90, copy=False)
 
     # -------------------------------------------------------------------------
     # Computes
@@ -78,6 +98,25 @@ class AccountMove(models.Model):
                 and bool(move.l10n_do_edi_encf)
                 and move.l10n_latam_document_type_id.code in SUPPORTED_TYPES
             )
+
+    @api.depends('l10n_latam_document_type_id', 'journal_id', 'move_type', 'company_id')
+    def _compute_l10n_do_edi_is_note(self):
+        for move in self:
+            move.l10n_do_edi_is_note = (
+                move._l10n_do_edi_has_encf() and move.l10n_latam_document_type_id.code in CORRECTED_TYPES)
+
+    @api.depends('l10n_do_edi_is_note', 'amount_total', 'reversed_entry_id', 'debit_origin_id')
+    def _compute_l10n_do_edi_modification_code(self):
+        # Kept in line with the total, until the signed file reports it
+        for move in self.filtered(lambda m: m.l10n_do_edi_state != 'signed'):
+            if not move.l10n_do_edi_is_note:
+                move.l10n_do_edi_modification_code = False
+            elif move.l10n_latam_document_type_id.code == '33':
+                move.l10n_do_edi_modification_code = '3'
+            elif move.l10n_do_edi_modification_code != '2':  # chosen by the user, never deduced
+                origin = move._l10n_do_edi_get_origin()
+                is_full = origin and move.currency_id.compare_amounts(move.amount_total, origin.amount_total) == 0
+                move.l10n_do_edi_modification_code = '1' if is_full else '3'
 
     @api.depends('l10n_do_edi_state')
     def _compute_show_reset_to_draft_button(self):
@@ -129,7 +168,68 @@ class AccountMove(models.Model):
                     "Request more e-NCFs if needed, and add the range in Invoicing > Configuration > e-NCF Ranges.",
                     number=(move.name or '').replace(' ', ''), date=move.invoice_date,
                 ))
+            if move.l10n_do_edi_is_note:
+                move._l10n_do_edi_check_note()
         return posted
+
+    # -------------------------------------------------------------------------
+    # Credit and debit notes
+    # -------------------------------------------------------------------------
+
+    def _l10n_do_edi_get_origin(self):
+        """Document corrected by this note, empty for invoices."""
+        self.ensure_one()
+        if not self.l10n_do_edi_is_note:
+            return self.browse()
+        return self.reversed_entry_id if self.move_type == 'out_refund' else self.debit_origin_id
+
+    def _l10n_do_edi_is_late_credit_note(self):
+        self.ensure_one()
+        origin = self._l10n_do_edi_get_origin()
+        return self.move_type == 'out_refund' and (self.invoice_date - origin.invoice_date).days > 30
+
+    def _l10n_do_edi_check_note(self):
+        """Refuse, before its e-NCF is used, a note that the DGII would reject."""
+        self.ensure_one()
+        origin = self._l10n_do_edi_get_origin()
+        if not origin:
+            raise UserError(self.env._(
+                "A credit or debit note must correct an original invoice. Create it from that invoice."))
+        if origin.l10n_latam_document_type_id.code not in CORRECTED_TYPES[self.l10n_latam_document_type_id.code]:
+            raise UserError(self.env._(
+                "A debit note can only correct an invoice, and a credit note an invoice or a debit note."))
+        if origin.l10n_do_edi_state != 'signed':
+            raise UserError(self.env._("The e-CF of %s must be signed before correcting it.", origin.name))
+        if self.invoice_date < origin.invoice_date:
+            raise UserError(self.env._("The note cannot be dated before the document it corrects."))
+
+        code = self.l10n_do_edi_modification_code
+        compare = self.currency_id.compare_amounts
+        if not code:
+            raise UserError(self.env._("Set the correction type in the e-CF tab."))
+        if code == '1' and compare(self.amount_total, origin.amount_total) != 0:
+            raise UserError(self.env._("To cancel %s, the credit note must have the same total.", origin.name))
+        if code == '2' and not self.currency_id.is_zero(self.amount_total):
+            raise UserError(self.env._("To correct only the text, the amounts of the note must be zero."))
+        if code == '3' and self.currency_id.is_zero(self.amount_total):
+            raise UserError(self.env._("To correct the amounts, the total of the note cannot be zero."))
+
+        if self.move_type != 'out_refund':
+            return
+        origin.lock_for_update()  # two notes posted at once must see each other
+        credited = sum(self.search([
+            ('reversed_entry_id', '=', origin.id),
+            ('move_type', '=', 'out_refund'),
+            ('state', '=', 'posted'),
+        ]).mapped('amount_total'))
+        if compare(credited, origin.amount_total) > 0:
+            raise UserError(self.env._(
+                "The credit notes of %(name)s add up to %(credited)s and cannot exceed its total of %(total)s.",
+                name=origin.name, credited=credited, total=origin.amount_total))
+        if self._l10n_do_edi_is_late_credit_note() and not self.currency_id.is_zero(self.amount_tax):
+            raise UserError(self.env._(
+                "%s was issued more than 30 days before this credit note, so the DGII does not allow refunding its "
+                "ITBIS. Ask your accountant how to correct it.", origin.name))
 
     # -------------------------------------------------------------------------
     # e-CF
