@@ -2,7 +2,7 @@
 
 > 🚧 **En construcción** 🚧
 >
-> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera, firma y envía a la DGII facturas de crédito fiscal (31) y de consumo (32), notas de débito (33), notas de crédito (34), compras (41) y gastos menores (43), y recibe las de tus proveedores. Los intercambios con la DGII y con otras empresas solo se han probado con sistemas simulados: falta probarlos con un certificado real.
+> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_ecf_direct` ya genera, firma y envía a la DGII facturas de crédito fiscal (31) y de consumo (32), notas de débito (33), notas de crédito (34), compras (41) y gastos menores (43), y recibe las de tus proveedores. Los intercambios con la DGII y con otras empresas solo se han probado con sistemas simulados: falta probarlos con un certificado real.
 
 Módulo de Odoo 20 para la facturación electrónica en la República Dominicana. Firmará digitalmente las facturas y las enviará a la Dirección General de Impuestos Internos (DGII), según lo exige la Ley 32-23.
 
@@ -128,8 +128,8 @@ Con el módulo instalado, no se puede publicar una factura con e-NCF si su núme
 ## Pruebas
 
 ```sh
-docker compose run --rm odoo odoo -d test_ecf -i l10n_do_edi \
-  --test-tags /l10n_do_edi --stop-after-init
+docker compose run --rm odoo odoo -d test_ecf -i l10n_do_ecf_direct \
+  --test-tags /l10n_do_ecf_direct --stop-after-init
 ```
 
 Las pruebas crean su propio certificado, simulan los servicios de la DGII y de otras empresas, y usan la base de datos `test_ecf`, separada de la tuya.
@@ -143,14 +143,14 @@ Si las pruebas pasan en `main`, publica esa misma imagen, con el módulo incluid
 - `ghcr.io/jairosang/odoo-do:latest`
 - `ghcr.io/jairosang/odoo-do:sha-<commit>`, para fijar una versión o volver a una anterior
 
-Todavía no se instala en ningún servidor. Al hacerlo, respalda la base de datos y actualiza el módulo (`odoo -d <base> -u l10n_do_edi --stop-after-init`) antes de iniciar la versión nueva.
+Todavía no se instala en ningún servidor. Al hacerlo, respalda la base de datos y actualiza el módulo (`odoo -d <base> -u l10n_do_ecf_direct --stop-after-init`) antes de iniciar la versión nueva.
 
 ## Estructura del proyecto
 
 | Ruta | Contenido |
 | --- | --- |
 | `addons/` | Módulos de Odoo, montados en `/mnt/extra-addons` |
-| `addons/l10n_do_edi/` | Módulo de facturación electrónica |
+| `addons/l10n_do_ecf_direct/` | Módulo de facturación electrónica |
 | `config/` | Configuración de Odoo |
 | `.github/workflows/` | Integración continua |
 | `dev-secrets/` | Certificados locales para desarrollo (ignorados por git) |

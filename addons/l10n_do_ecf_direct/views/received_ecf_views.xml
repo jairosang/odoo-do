@@ -1,0 +1,135 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="received_view_list" model="ir.ui.view">
+        <field name="name">l10n_do_ecf_direct.received.list</field>
+        <field name="model">l10n_do_ecf_direct.received</field>
+        <field name="arch" type="xml">
+            <list create="0">
+                <field name="create_date" string="Received On"/>
+                <field name="encf"/>
+                <field name="document_type_id"/>
+                <field name="issuer_name"/>
+                <field name="issuer_rnc"/>
+                <field name="issue_date"/>
+                <field name="company_currency_id" column_invisible="True"/>
+                <field name="amount_total"/>
+                <field name="state" widget="badge"
+                       decoration-success="state in ('accepted', 'conditional')"
+                       decoration-warning="state in ('to_check', 'in_process', 'not_found')"
+                       decoration-danger="state == 'rejected'"/>
+                <field name="answer"/>
+                <field name="move_id"/>
+                <field name="environment" optional="hide"/>
+                <field name="company_id" groups="base.group_multi_company"/>
+            </list>
+        </field>
+    </record>
+
+    <record id="received_view_form" model="ir.ui.view">
+        <field name="name">l10n_do_ecf_direct.received.form</field>
+        <field name="model">l10n_do_ecf_direct.received</field>
+        <field name="arch" type="xml">
+            <form create="0" edit="0">
+                <header>
+                    <button name="action_create_bill" type="object" string="Create Bill" class="btn-primary"
+                            groups="account.group_account_invoice"
+                            invisible="move_id or state == 'rejected' or answer == 'rejected'"/>
+                    <button name="action_approve" type="object" string="Approve"
+                            groups="account.group_account_invoice"
+                            confirm="This tells the supplier and the PRODUCTION environment of the DGII that you accept the e-CF. It cannot be changed."
+                            confirm-label="Approve"
+                            invisible="not can_answer or environment != 'ecf'"/>
+                    <button name="action_approve" type="object" string="Approve (Test)"
+                            groups="account.group_account_invoice"
+                            invisible="not can_answer or environment == 'ecf'"/>
+                    <button name="action_reject" type="object" string="Reject"
+                            groups="account.group_account_invoice"
+                            invisible="not can_answer"/>
+                    <button name="action_retry" type="object" string="Check Now"
+                            groups="account.group_account_invoice"
+                            invisible="answer_state != 'pending' and state not in ('to_check', 'in_process', 'not_found')"/>
+                    <field name="state" widget="statusbar" statusbar_visible="to_check,accepted"/>
+                </header>
+                <div class="alert alert-warning" role="alert" invisible="state not in ('to_check', 'in_process', 'not_found')">
+                    <strong>The DGII has not confirmed this e-CF. </strong>
+                    Anyone can send a file here, so check with the supplier before using it.
+                </div>
+                <div class="alert alert-danger" role="alert" invisible="state != 'rejected'">
+                    <strong>The DGII rejected this e-CF, so it has no fiscal validity. </strong>
+                    Ask the supplier for another one.
+                </div>
+                <div class="alert alert-info" role="alert" invisible="not error">
+                    <field name="error"/>
+                </div>
+                <sheet>
+                    <div class="oe_button_box" name="button_box">
+                        <button name="action_open_bill" type="object" class="oe_stat_button" icon="fa-file-text-o" invisible="not move_id">
+                            <span class="o_stat_text">Bill</span>
+                        </button>
+                    </div>
+                    <div class="oe_title"><h1><field name="encf"/></h1></div>
+                    <group>
+                        <group>
+                            <field name="issuer_name"/>
+                            <field name="issuer_rnc"/>
+                            <field name="document_type_id"/>
+                            <field name="issue_date"/>
+                            <field name="company_currency_id" invisible="1"/>
+                            <field name="amount_total"/>
+                        </group>
+                        <group>
+                            <field name="environment"/>
+                            <field name="create_date" string="Received On"/>
+                            <field name="signer"/>
+                            <field name="filename" invisible="1"/>
+                            <field name="signed_xml" widget="binary" filename="filename"/>
+                            <field name="receipt_filename" invisible="1"/>
+                            <field name="receipt_xml" widget="binary" filename="receipt_filename"/>
+                            <field name="next_try" invisible="not next_try"/>
+                            <field name="company_id" groups="base.group_multi_company"/>
+                        </group>
+                        <group string="Our Answer" invisible="not answer">
+                            <field name="can_answer" invisible="1"/>
+                            <field name="answer"/>
+                            <field name="answer_state"/>
+                            <field name="answer_reason" invisible="not answer_reason"/>
+                            <field name="answer_filename" invisible="1"/>
+                            <field name="answer_xml" widget="binary" filename="answer_filename"/>
+                        </group>
+                    </group>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="received_view_search" model="ir.ui.view">
+        <field name="name">l10n_do_ecf_direct.received.search</field>
+        <field name="model">l10n_do_ecf_direct.received</field>
+        <field name="arch" type="xml">
+            <search>
+                <field name="encf"/>
+                <field name="issuer_name"/>
+                <field name="issuer_rnc"/>
+                <filter name="without_bill" string="Without Bill" domain="[('move_id', '=', False), ('state', '!=', 'rejected')]"/>
+                <filter name="unconfirmed" string="Not Confirmed by the DGII" domain="[('state', 'not in', ('accepted', 'conditional'))]"/>
+                <filter name="unanswered" string="Without Answer" domain="[('answer', '=', False)]"/>
+            </search>
+        </field>
+    </record>
+
+    <record id="received_action" model="ir.actions.act_window">
+        <field name="name">Received e-CFs</field>
+        <field name="res_model">l10n_do_ecf_direct.received</field>
+        <field name="view_mode">list,form</field>
+        <field name="help" type="html">
+            <p class="o_view_nocontent_smiling_face">No e-CF received yet</p>
+            <p>The e-CFs that your suppliers send to your public address appear here.</p>
+        </field>
+    </record>
+
+    <menuitem id="received_menu"
+              action="received_action"
+              parent="account.menu_finance_payables"
+              groups="account.group_account_invoice,account.group_account_readonly"
+              sequence="3"/>
+</odoo>

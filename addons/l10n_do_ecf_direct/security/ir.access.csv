@@ -1,0 +1,18 @@
+id,name,model_id,group_id/id,operation,domain
+access_ncf_range_user,e-NCF range user,l10n_do_ecf_direct.ncf.range,account.group_account_invoice,r,
+access_ncf_range_readonly,e-NCF range readonly,l10n_do_ecf_direct.ncf.range,account.group_account_readonly,r,
+access_ncf_range_manager,e-NCF range manager,l10n_do_ecf_direct.ncf.range,account.group_account_manager,crud,
+ncf_range_company_rule,e-NCF range multi-company,l10n_do_ecf_direct.ncf.range,,crud,"[('company_id', 'in', company_ids)]"
+access_document_user,e-CF user,l10n_do_ecf_direct.document,account.group_account_invoice,r,
+access_document_readonly,e-CF readonly,l10n_do_ecf_direct.document,account.group_account_readonly,r,
+document_company_rule,e-CF multi-company,l10n_do_ecf_direct.document,,crud,"[('company_id', 'in', company_ids)]"
+access_received_user,Received e-CF user,l10n_do_ecf_direct.received,account.group_account_invoice,r,
+access_received_readonly,Received e-CF readonly,l10n_do_ecf_direct.received,account.group_account_readonly,r,
+access_received_manager,Received e-CF manager,l10n_do_ecf_direct.received,account.group_account_manager,rd,
+received_company_rule,Received e-CF multi-company,l10n_do_ecf_direct.received,,crud,"[('company_id', 'in', company_ids)]"
+access_reject_user,Reject e-CF,l10n_do_ecf_direct.reject,account.group_account_invoice,crud,
+access_test_set_manager,e-CF test set manager,l10n_do_ecf_direct.test.set,account.group_account_manager,crud,
+test_set_company_rule,e-CF test set multi-company,l10n_do_ecf_direct.test.set,,crud,"[('company_id', 'in', company_ids)]"
+access_test_case_manager,e-CF test case manager,l10n_do_ecf_direct.test.case,account.group_account_manager,crud,
+test_case_company_rule,e-CF test case multi-company,l10n_do_ecf_direct.test.case,,crud,"[('company_id', 'in', company_ids)]"
+access_files_user,Files for the DGII,l10n_do_ecf_direct.files,account.group_account_invoice,crud,

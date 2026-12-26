@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="res_config_settings_view_form" model="ir.ui.view">
+        <field name="name">res.config.settings.form.inherit.l10n_do_ecf_direct</field>
+        <field name="model">res.config.settings</field>
+        <field name="inherit_id" ref="account.res_config_settings_view_form"/>
+        <field name="arch" type="xml">
+            <block id="invoicing_settings" position="after">
+                <block title="Dominican Electronic Invoicing (e-CF)" id="l10n_do_ecf_direct" invisible="country_code != 'DO'">
+                    <setting string="DGII Environment" help="Environment the e-CFs will be sent to" company_dependent="1">
+                        <field name="l10n_do_ecf_direct_environment"/>
+                        <button name="action_l10n_do_ecf_direct_test_connection" type="object" string="Test Connection" icon="oi-arrow-right" class="btn-link d-block"/>
+                    </setting>
+                    <setting string="Certificate and Numbers" help="What you need before generating e-CFs">
+                        <button name="%(l10n_do_ecf_direct.certificate_action)d" type="action" string="Certificates" icon="oi-arrow-right" class="btn-link" groups="base.group_system"/>
+                        <button name="%(l10n_do_ecf_direct.ncf_range_action)d" type="action" string="e-NCF Ranges" icon="oi-arrow-right" class="btn-link"/>
+                    </setting>
+                    <setting string="Receive e-CFs" help="Register this address with the DGII for reception and for commercial approvals. Others send e-CFs and answers to it.">
+                        <field name="l10n_do_ecf_direct_public_url"/>
+                        <field name="l10n_do_ecf_direct_is_public" invisible="1"/>
+                        <div class="text-warning" invisible="l10n_do_ecf_direct_is_public">It must be reachable from the internet and start with https://</div>
+                    </setting>
+                </block>
+            </block>
+        </field>
+    </record>
+</odoo>

@@ -40,8 +40,8 @@ jobs:
           set -o pipefail
           docker run --rm --network ci \
             --env HOST=db --env USER=odoo --env PASSWORD=odoo --env TZ=America/Santo_Domingo \
-            odoo-do:ci odoo -d test_ecf -i l10n_do_edi \
-            --test-tags /l10n_do_edi --stop-after-init 2>&1 | tee test.log
+            odoo-do:ci odoo -d test_ecf -i l10n_do_ecf_direct \
+            --test-tags /l10n_do_ecf_direct --stop-after-init 2>&1 | tee test.log
           # Odoo also succeeds when it finds no tests
           grep -Eq ' 0 failed, 0 error\(s\) of [1-9][0-9]* tests' test.log
 
