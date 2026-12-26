@@ -9,6 +9,7 @@
                 <block title="Dominican Electronic Invoicing (e-CF)" id="l10n_do_edi" invisible="country_code != 'DO'">
                     <setting string="DGII Environment" help="Environment the e-CFs will be sent to" company_dependent="1">
                         <field name="l10n_do_edi_environment"/>
+                        <button name="action_l10n_do_edi_test_connection" type="object" string="Test Connection" icon="oi-arrow-right" class="btn-link d-block"/>
                     </setting>
                     <setting string="Certificate and Numbers" help="What you need before generating e-CFs">
                         <button name="%(l10n_do_edi.certificate_action)d" type="action" string="Certificates" icon="oi-arrow-right" class="btn-link" groups="base.group_system"/>

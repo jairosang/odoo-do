@@ -1,4 +1,7 @@
 from odoo import fields, models
+from odoo.exceptions import UserError
+
+from odoo.addons.l10n_do_edi.tools.dgii_client import DgiiError, DgiiUnavailable
 
 
 class ResConfigSettings(models.TransientModel):
@@ -9,3 +12,22 @@ class ResConfigSettings(models.TransientModel):
         readonly=False,
         required=True,
     )
+
+    def action_l10n_do_edi_test_connection(self):
+        """Log in to the DGII with the certificate, without sending any document."""
+        self.ensure_one()
+        self.check_access('write')
+        try:
+            self.company_id._l10n_do_edi_get_client(self.l10n_do_edi_environment).login()
+        except DgiiUnavailable as error:
+            raise UserError(self.env._("The DGII could not be reached (%s).", error)) from error
+        except DgiiError as error:
+            raise UserError(self.env._("The DGII did not authorize the certificate (%s).", error)) from error
+        return {
+            'type': 'ir.actions.client',
+            'tag': 'display_notification',
+            'params': {'type': 'success', 'message': self.env._(
+                "The DGII accepted the certificate. Environment: %s",
+                dict(self._fields['l10n_do_edi_environment']._description_selection(self.env))[
+                    self.l10n_do_edi_environment])},
+        }

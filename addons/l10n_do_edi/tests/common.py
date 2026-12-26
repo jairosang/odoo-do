@@ -1,5 +1,7 @@
+import json
 from datetime import datetime, timedelta, timezone
 
+import requests
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes, serialization
 from cryptography.hazmat.primitives.asymmetric import rsa
@@ -10,6 +12,8 @@ from odoo.tools import BinaryBytes
 
 from odoo.addons.account.tests.common import AccountTestInvoicingCommon
 from odoo.addons.l10n_do_edi.tools.xml_signer import verify_xml
+
+from .fake_dgii import FakeDgii
 
 
 def make_pkcs12(password='test', valid_from_days=-10, valid_to_days=10):
@@ -38,13 +42,27 @@ def make_pkcs12(password='test', valid_from_days=-10, valid_to_days=10):
 
 
 class L10nDoEdiCommon(AccountTestInvoicingCommon):
+    """With a simulated DGII, to never reach the real one."""
 
     _test_user_groups = None
+    dgii = FakeDgii()
+
+    @classmethod
+    def _request_handler(cls, s, r, /, **kw):
+        if not r.url.startswith(('https://ecf.dgii.gov.do/', 'https://fc.dgii.gov.do/')):
+            return super()._request_handler(s, r, **kw)
+        status, body = cls.dgii.handle(r.method, r.url, r.headers, r.body)
+        response = requests.Response()
+        response.status_code = status
+        response._content = body if isinstance(body, bytes) else json.dumps(body).encode()
+        response.request, response.url = r, r.url
+        return response
 
     @classmethod
     @AccountTestInvoicingCommon.setup_country('do')
     def setUpClass(cls):
         super().setUpClass()
+        cls.dgii.reset()
         cls.company = cls.company_data['company']
         cls.company.write({
             'name': 'Mi Compañía & Asociados SRL',
@@ -74,6 +92,10 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
         cls.tax_exempt = chart.ref('tax_0_sale')
         cls.tax_tip = chart.ref('tax_tip_sale')
         cls.tax_18_of_10 = chart.ref('tax_18_of_10')
+
+    def setUp(self):
+        super().setUp()
+        self.dgii.reset()  # its data must be undone between tests, as the database
 
     @classmethod
     def _create_range(cls, first, last, expiry='2030-12-31', document_type=None):

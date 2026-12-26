@@ -117,11 +117,7 @@ class L10nDoEdiDocument(models.Model):
 
     @api.model
     def _get_signed_values(self, move):
-        certificate = move.company_id.sudo()._l10n_do_edi_get_certificate()
-        if not certificate:
-            raise UserError(self.env._(
-                "There is no valid certificate for the DGII. Add one, or check the validity dates of the current one."))
-
+        certificate = move.company_id.sudo()._l10n_do_edi_get_certificate(required=True)
         signed_on = datetime.now(DGII_TIMEZONE)
         values = self._get_xml_values(move)
         values['FechaHoraFirma'] = signed_on.strftime('%d-%m-%Y %H:%M:%S')
@@ -148,6 +144,14 @@ class L10nDoEdiDocument(models.Model):
         return result
 
     @api.model
+    def _sign(self, root, certificate):
+        return sign_xml(
+            root,
+            certificate._get_der_certificate_bytes(formatting='base64').decode(),
+            lambda data: certificate._sign(data, formatting='base64').decode(),
+        )
+
+    @api.model
     def _render_signed(self, template, schema_name, values, certificate):
         """Return the signed and validated file, and its security code."""
         rendered = self.env['ir.qweb']._render(template, values)
@@ -157,11 +161,7 @@ class L10nDoEdiDocument(models.Model):
             if len(node):
                 node.text = None
 
-        content = sign_xml(
-            root,
-            certificate._get_der_certificate_bytes(formatting='base64').decode(),
-            lambda data: certificate._sign(data, formatting='base64').decode(),
-        )
+        content = self._sign(root, certificate)
         self._check_schema(content, schema_name)
         return content, root.findtext(f'.//{{{NS}}}SignatureValue')[:6]
 
