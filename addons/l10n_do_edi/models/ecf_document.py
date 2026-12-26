@@ -49,6 +49,7 @@ ITBIS_TYPES = {
     'tax_group_itbis_0': (0.0, 4),
 }
 EXEMPT = 4
+ITBIS_WITHHOLDING, ISR_WITHHOLDING = 'tax_group_ret', 'tax_group_isr'  # tax groups in l10n_do
 
 STATES = [
     ('error', "Error"),
@@ -459,6 +460,7 @@ class L10nDoEdiDocument(models.Model):
         self.ensure_one()
         return bool(
             self.state in VALID_STATES
+            and not self.move_id.l10n_do_edi_is_self_issued  # the supplier is not a taxpayer
             and self.delivery_state != 'delivered'
             and self._get_environment() in LOOKUP_ENVIRONMENTS  # the others have no directory
             and self._get_buyer_rnc()
@@ -673,8 +675,9 @@ class L10nDoEdiDocument(models.Model):
             'encf': move.l10n_do_edi_encf,
             'range_expiry_date': _date(ncf_range.expiry_date) if code not in TYPES_WITHOUT_EXPIRY else None,
             'late_credit_note': int(move._l10n_do_edi_is_late_credit_note()) if code == '34' else None,
-            'payment_type': 2 if on_credit else 1,
-            'payment_due_date': _date(due_date) if on_credit else None,
+            'income_type': '01' if code not in ('41', '43') else None,
+            'payment_type': (2 if on_credit else 1) if code != '43' else None,
+            'payment_due_date': _date(due_date) if on_credit and code != '43' else None,
             'issue_date': _date(move.invoice_date),
             'issuer': issuer,
             'buyer': self._get_buyer(move),
@@ -713,7 +716,10 @@ class L10nDoEdiDocument(models.Model):
         invoice = move
         while origin := invoice._l10n_do_edi_get_origin():
             invoice = origin
-        if invoice.l10n_latam_document_type_id.code != '32':
+        code = invoice.l10n_latam_document_type_id.code
+        if code == '43':  # its format has no buyer
+            return dict.fromkeys(buyer)
+        if code not in ('32', '41'):
             buyer['rnc'] = self._get_rnc(partner)
             return buyer
 
@@ -723,6 +729,8 @@ class L10nDoEdiDocument(models.Model):
             if len(number) in (9, 11):
                 buyer['rnc'] = number
                 return buyer
+        if code == '41':
+            raise UserError(self.env._("Set the Cédula or RNC of %s, required for this type of e-CF.", partner.display_name))
         if invoice.amount_total >= CONSUMER_THRESHOLD:
             foreign_id = identifiers.get('PASSPORT')
             if not foreign_id and partner.country_id and partner.country_code != 'DO':
@@ -747,9 +755,25 @@ class L10nDoEdiDocument(models.Model):
         return _text(', '.join(filter(None, [partner.street, partner.street2, partner.city, partner.state_id.name])), 100)
 
     @api.model
-    def _get_itbis_type(self, base_line, itbis_types):
+    def _get_withholdings(self, base_line, chart):
+        """Split the taxes of a line of a purchase from an unregistered supplier.
+
+        :return: the taxes that are not withholdings, and the ITBIS and ISR withheld
+        """
+        withheld = dict.fromkeys((ITBIS_WITHHOLDING, ISR_WITHHOLDING), Decimal('0.00'))
+        groups = {chart.ref(name, raise_if_not_found=False): name for name in withheld}
+        taxes = self.env['account.tax']
+        for data in base_line['tax_details']['taxes_data']:
+            name = groups.get(data['tax'].tax_group_id)
+            if name and data['tax'].amount < 0:
+                withheld[name] -= _amount(data['tax_amount'])
+            else:
+                taxes += data['tax']
+        return taxes, withheld[ITBIS_WITHHOLDING], withheld[ISR_WITHHOLDING]
+
+    @api.model
+    def _get_itbis_type(self, base_line, taxes, itbis_types):
         """Value of IndicadorFacturacion for a line, which must have exactly one ITBIS tax."""
-        taxes = [data['tax'] for data in base_line['tax_details']['taxes_data']]
         if len(taxes) == 1:
             tax = taxes[0]
             rate, itbis_type = itbis_types.get(tax.tax_group_id, (None, None))
@@ -778,6 +802,11 @@ class L10nDoEdiDocument(models.Model):
             if (group := chart.ref(xmlid, raise_if_not_found=False))
         }
 
+        invoice = move
+        while origin := invoice._l10n_do_edi_get_origin():
+            invoice = origin
+        invoice_code = invoice.l10n_latam_document_type_id.code
+
         lines = []
         for number, base_line in enumerate(base_lines, start=1):
             record = base_line['record']
@@ -785,7 +814,18 @@ class L10nDoEdiDocument(models.Model):
             if base_line['special_type'] not in (False, None, 'down_payment'):
                 raise UserError(self.env._("Global discounts, early payment discounts and cash rounding are not supported for now."))
 
-            itbis_type = self._get_itbis_type(base_line, itbis_types)
+            taxes = self.env['account.tax'].union(data['tax'] for data in tax_details['taxes_data'])
+            itbis_withheld = isr_withheld = None
+            if invoice_code == '41':
+                taxes, itbis_withheld, isr_withheld = self._get_withholdings(base_line, chart)
+            if invoice_code == '43':
+                if any(tax.amount for tax in taxes):
+                    raise UserError(self.env._(
+                        "Petty cash expenses (type 43) cannot have taxes. Remove those of the line \"%s\" and enter the "
+                        "whole amount paid as its price.", record.name or ''))
+                itbis_type = EXEMPT
+            else:
+                itbis_type = self._get_itbis_type(base_line, taxes, itbis_types)
             quantity = _amount(base_line['quantity'])
             net = _amount(tax_details['total_excluded'] + tax_details['delta_total_excluded'])
             gross = AccountTax._get_gross_total_without_tax(base_line, company, in_foreign_currency=False)
@@ -798,24 +838,46 @@ class L10nDoEdiDocument(models.Model):
             if not name:
                 raise UserError(self.env._("The line %s has no description.", number))
             discount = max(_amount(gross) - net, Decimal(0)) if base_line['discount'] else None
+            if invoice_code == '43':  # its format has no discounts
+                gross, discount = net, None
+            kind = 1 if record.product_id and record.product_id.type != 'service' else 2
+            itbis = sum((
+                _amount(data['tax_amount']) for data in tax_details['taxes_data'] if data['tax'] in taxes), Decimal(0))
+            if itbis_withheld is not None and itbis_withheld != itbis:
+                raise UserError(self.env._(
+                    "The line \"%(line)s\" has %(itbis)s of ITBIS but withholds %(withheld)s. All of it must be withheld in "
+                    "purchases from unregistered suppliers (type 41). For 18%%, use the taxes \"100%%\" for goods, or "
+                    "\"15%% Serv.\" or \"3%% Mat.\" for services.",
+                    line=record.name or '', itbis=itbis, withheld=itbis_withheld))
+            if isr_withheld and kind == 1:
+                raise UserError(self.env._(
+                    "The line \"%s\" withholds income tax (ISR), which the DGII only accepts for services. Change its "
+                    "taxes or its product.", record.name or ''))
             lines.append({
                 'number': number,
                 'itbis_type': itbis_type,
                 'name': name,
                 'description': full_name if full_name != name else None,
-                'kind': 1 if record.product_id and record.product_id.type != 'service' else 2,
+                'kind': kind,
+                'itbis_withheld': itbis_withheld,
+                'isr_withheld': isr_withheld if kind == 2 else None,
                 'quantity': quantity,
-                'price_unit': _amount(gross / float(quantity), 4),
+                'price_unit': _amount(float(gross) / float(quantity), 4),
                 'discount': discount or None,
-                'itbis': sum((_amount(data['tax_amount']) for data in tax_details['taxes_data']), Decimal(0)),
+                'itbis': itbis,
                 'amount': net,
             })
 
         totals = self._get_totals(lines)
-        if totals['total'] != _amount(move.amount_total) or totals['itbis'] != _amount(move.amount_tax):
+        # The total of the e-CF includes what is withheld, but the one of the bill is what the supplier gets
+        withheld = (totals['itbis_withheld'] or 0) + (totals['isr_withheld'] or 0)
+        if (
+            totals['total'] - withheld != _amount(move.amount_total)
+            or totals['itbis'] - withheld != _amount(move.amount_tax)
+        ):
             raise UserError(self.env._(
                 "The total of the e-CF (%(ecf)s) does not match the invoice (%(invoice)s).",
-                ecf=totals['total'], invoice=_amount(move.amount_total),
+                ecf=totals['total'] - withheld, invoice=_amount(move.amount_total),
             ))
         return lines, totals
 
@@ -828,7 +890,13 @@ class L10nDoEdiDocument(models.Model):
             itbis_by_type[itbis_type] = itbis_by_type.get(itbis_type, Decimal(0)) + line['itbis']
         exempt = base_by_type.pop(EXEMPT, None)
         itbis_by_type.pop(EXEMPT, None)
+
+        def get_withheld(name):
+            amounts = [line[name] for line in lines if line[name] is not None]
+            return sum(amounts) if amounts else None
         return {
+            'itbis_withheld': get_withheld('itbis_withheld'),
+            'isr_withheld': get_withheld('isr_withheld'),
             'has_itbis': bool(base_by_type),
             'base': sum(base_by_type.values()),
             'base_by_type': base_by_type,

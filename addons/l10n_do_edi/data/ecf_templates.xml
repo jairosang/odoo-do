@@ -11,7 +11,7 @@
                     <FechaVencimientoSecuencia t-out="range_expiry_date"/>
                     <IndicadorNotaCredito t-out="late_credit_note"/>
                     <IndicadorMontoGravado t-if="totals['has_itbis']">0</IndicadorMontoGravado>
-                    <TipoIngresos>01</TipoIngresos>
+                    <TipoIngresos t-out="income_type"/>
                     <TipoPago t-out="payment_type"/>
                     <FechaLimitePago t-out="payment_due_date"/>
                     <TotalPaginas t-out="len(pages) or None"/>
@@ -46,12 +46,19 @@
                         <TotalITBIS3 t-out="totals['itbis_by_type'].get(3)"/>
                     </t>
                     <MontoTotal t-out="totals['total']"/>
+                    <TotalITBISRetenido t-out="totals['itbis_withheld']"/>
+                    <TotalISRRetencion t-out="totals['isr_withheld']"/>
                 </Totales>
             </Encabezado>
             <DetallesItems>
                 <Item t-foreach="lines" t-as="line">
                     <NumeroLinea t-out="line['number']"/>
                     <IndicadorFacturacion t-out="line['itbis_type']"/>
+                    <Retencion t-if="line['itbis_withheld'] is not None">
+                        <IndicadorAgenteRetencionoPercepcion>1</IndicadorAgenteRetencionoPercepcion>
+                        <MontoITBISRetenido t-out="line['itbis_withheld']"/>
+                        <MontoISRRetenido t-out="line['isr_withheld']"/>
+                    </Retencion>
                     <NombreItem t-out="line['name']"/>
                     <IndicadorBienoServicio t-out="line['kind']"/>
                     <DescripcionItem t-out="line['description']"/>

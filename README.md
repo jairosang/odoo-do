@@ -2,7 +2,7 @@
 
 > 🚧 **En construcción** 🚧
 >
-> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera, firma y envía a la DGII facturas de crédito fiscal (31) y de consumo (32), notas de débito (33) y notas de crédito (34), y recibe las de tus proveedores. Los intercambios con la DGII y con otras empresas solo se han probado con sistemas simulados: falta probarlos con un certificado real.
+> Este proyecto está en desarrollo inicial y todavía no se puede usar para emitir facturas electrónicas. El módulo `l10n_do_edi` ya genera, firma y envía a la DGII facturas de crédito fiscal (31) y de consumo (32), notas de débito (33), notas de crédito (34), compras (41) y gastos menores (43), y recibe las de tus proveedores. Los intercambios con la DGII y con otras empresas solo se han probado con sistemas simulados: falta probarlos con un certificado real.
 
 Módulo de Odoo 20 para la facturación electrónica en la República Dominicana. Firmará digitalmente las facturas y las enviará a la Dirección General de Impuestos Internos (DGII), según lo exige la Ley 32-23.
 
@@ -13,6 +13,7 @@ Módulo de Odoo 20 para la facturación electrónica en la República Dominicana
 - [x] Firmar el XML con el certificado digital (`.p12` / `.pfx`).
 - [x] Facturas de consumo (32) con su resumen (RFCE) si son menores a RD$250,000, notas de débito (33) y notas de crédito (34).
 - [x] Representación impresa con código QR, según los modelos de la DGII.
+- [x] Comprobantes que emite la empresa por sus propias compras: compras a personas no registradas (41) y gastos menores (43).
 - [x] Autenticarse en los servicios web de la DGII, enviar el e-CF firmado y registrar la respuesta en la factura (aceptado, aceptado condicional o rechazado).
 - [x] Recibir e-CF de proveedores y aprobaciones comerciales mediante servicios web públicos, un requisito para certificarse.
 - [x] Entregar los e-CF aceptados a los clientes que también son electrónicos.
@@ -65,7 +66,16 @@ docker compose -f docker-compose.yml -f docker-compose.debug.yml up --build
 3. **Create Bill** crea una factura de proveedor en borrador, o enlaza la que ya registraste a mano. Revisa las cuentas y los impuestos antes de confirmarla.
 4. **Approve** y **Reject** envían la aprobación o el rechazo comercial al proveedor y a la DGII. Es opcional y no se puede cambiar. Si no respondes, reportar la factura en el 606 equivale a aceptarla.
 
-Se reciben los tipos 31, 32, 33, 34, 44 y 45. Los tipos 41, 43, 46 y 47 los emite el comprador, así que solo se reciben fuera de producción, para las pruebas de la DGII.
+Se reciben los tipos 31, 32, 33, 34, 44 y 45. Los tipos 41, 43, 46 y 47 no los emite un proveedor local, así que solo se reciben fuera de producción, para las pruebas de la DGII.
+
+### Compras (41) y gastos menores (43)
+
+Estos comprobantes los emite tu empresa, no el proveedor. Crea una factura de proveedor en un diario que use documentos y elige el tipo. Al confirmarla toma un e-NCF de tus rangos, y se envía a la DGII con el mismo botón que las ventas.
+
+- **Compras (41):** para bienes o servicios de personas no registradas como contribuyentes. Consulta antes en la web de la DGII que el proveedor no tenga RNC activo; Odoo no puede hacerlo. El proveedor necesita cédula o RNC.
+- **Retenciones del tipo 41:** hay que retener el 100% del ITBIS. Usa los impuestos **100%** para bienes, y **15% Serv.** o **3% Mat.** para servicios, que también retienen ISR. Odoo avisa si un servicio no retiene ISR: consulta con tu contador cuál corresponde. Las líneas sin producto cuentan como servicios.
+- **Gastos menores (43):** para gastos de trabajo pagados por tu personal (consumibles, transporte público, estacionamiento y peajes). Quita los impuestos y escribe el monto total pagado. El ITBIS no se puede deducir.
+- **Correcciones:** el tipo 41 se corrige con una nota de crédito. No se admiten notas de crédito del tipo 43 ni notas de débito de ninguno de los dos.
 
 ### Publicar los servicios
 
@@ -93,7 +103,7 @@ Las pruebas se hacen en **Facturación > Configuración > e-CF Certification**, 
 5. **Simulación:** cambia el ambiente de la empresa a certificación, emite facturas representativas y usa la acción **Files for the DGII simulation (ZIP)** de la lista de facturas para descargar los PDF.
 6. **Comunicación:** publica los servicios (ver arriba) y deja el ambiente en certificación. Odoo recibe todos los tipos de e-CF y acepta aprobaciones de facturas que no emitió, como hace la DGII en sus pruebas.
 
-El lector del Excel se hizo a partir de descripciones de terceros y se probó con archivos inventados. Puede necesitar ajustes con el archivo real. Desde las facturas de Odoo todavía no se pueden emitir los tipos 41, 43, 44, 45, 46 y 47.
+El lector del Excel se hizo a partir de descripciones de terceros y se probó con archivos inventados. Puede necesitar ajustes con el archivo real. Desde las facturas de Odoo todavía no se pueden emitir los tipos 44, 45, 46 y 47.
 
 ### Reglas que aplica el módulo
 

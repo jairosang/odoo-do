@@ -19,4 +19,23 @@
         <field name="internal_type">invoice</field>
         <field name="doc_code_prefix">E45</field>
     </record>
+    <!-- Issued by the company for its own purchases -->
+    <record id="ecf_41" model="l10n_latam.document.type">
+        <field name="sequence">30</field>
+        <field name="code">41</field>
+        <field name="name">Electronic Purchase Receipt (Unregistered Supplier)</field>
+        <field name="name@es_419">Comprobante Electrónico de Compras</field>
+        <field name="country_id" ref="base.do"/>
+        <field name="internal_type">invoice</field>
+        <field name="doc_code_prefix">E41</field>
+    </record>
+    <record id="ecf_43" model="l10n_latam.document.type">
+        <field name="sequence">30</field>
+        <field name="code">43</field>
+        <field name="name">Electronic Petty Cash Receipt</field>
+        <field name="name@es_419">Comprobante Electrónico para Gastos Menores</field>
+        <field name="country_id" ref="base.do"/>
+        <field name="internal_type">invoice</field>
+        <field name="doc_code_prefix">E43</field>
+    </record>
 </odoo>

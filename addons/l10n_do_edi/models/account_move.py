@@ -9,11 +9,13 @@ from .ecf_document import CONTINGENCY_PERIOD, ISSUED_STATES, STATES, VALID_STATE
 from .res_company import ENVIRONMENTS
 
 # Document types whose XML can be generated. The others are only numbered.
-SUPPORTED_TYPES = ('31', '32', '33', '34')
+SUPPORTED_TYPES = ('31', '32', '33', '34', '41', '43')
+# Written by the buyer instead of the supplier: purchases from unregistered people, and expenses of the staff
+SELF_ISSUED_TYPES = ('41', '43')
 # Type of the note -> types it can correct
 CORRECTED_TYPES = {
     '33': ('31', '32'),
-    '34': ('31', '32', '33'),
+    '34': ('31', '32', '33', '41'),
 }
 
 
@@ -24,11 +26,14 @@ class AccountMove(models.Model):
     # This also makes concurrent postings in different journals wait for each other.
     _l10n_do_edi_unique_encf = models.UniqueIndex(
         "(name, company_id)"
-        " WHERE (state = 'posted' AND move_type IN ('out_invoice', 'out_refund')"
+        " WHERE (state = 'posted' AND (move_type IN ('out_invoice', 'out_refund') OR l10n_do_edi_is_self_issued)"
         " AND l10n_latam_document_type_id IS NOT NULL AND name ~ '^E[0-9]{2} [0-9]{10}$')",
         "Another invoice already has this e-NCF.",
     )
 
+    l10n_do_edi_is_self_issued = fields.Boolean(
+        compute='_compute_l10n_do_edi_is_self_issued', store=True, recursive=True,
+        help="Bill, or its credit note, that the company numbers and sends to the DGII instead of the supplier")
     l10n_do_edi_document_ids = fields.One2many('l10n_do_edi.document', 'move_id', string="e-CF Documents", copy=False)
     l10n_do_edi_encf = fields.Char("e-NCF", compute='_compute_l10n_do_edi_encf')
     l10n_do_edi_state = fields.Selection(
@@ -70,12 +75,25 @@ class AccountMove(models.Model):
     # Computes
     # -------------------------------------------------------------------------
 
+    @api.depends('move_type', 'l10n_latam_document_type_id', 'journal_id', 'company_id',
+                 'reversed_entry_id.l10n_do_edi_is_self_issued')
+    def _compute_l10n_do_edi_is_self_issued(self):
+        for move in self:
+            move.l10n_do_edi_is_self_issued = bool(
+                move.company_id.account_fiscal_country_id.code == 'DO'
+                and move.l10n_latam_use_documents
+                and (
+                    (move.move_type == 'in_invoice' and move.l10n_latam_document_type_id.code in SELF_ISSUED_TYPES)
+                    or (move.move_type == 'in_refund' and move.reversed_entry_id.l10n_do_edi_is_self_issued)
+                )
+            )
+
     def _l10n_do_edi_has_encf(self):
-        """Whether this is a sales document numbered with the e-NCFs authorized to the company."""
+        """Whether this document is numbered with the e-NCFs authorized to the company."""
         self.ensure_one()
         return bool(
             self.company_id.account_fiscal_country_id.code == 'DO'
-            and self.move_type in ('out_invoice', 'out_refund')
+            and (self.move_type in ('out_invoice', 'out_refund') or self.l10n_do_edi_is_self_issued)
             and self.l10n_latam_use_documents
             and re.fullmatch(r'E\d{2}', self.l10n_latam_document_type_id.doc_code_prefix or '')
         )
@@ -146,7 +164,8 @@ class AccountMove(models.Model):
             move.l10n_do_edi_customer_rejection = (
                 document.customer_answer == 'rejected' and (document.customer_answer_reason or '-'))
 
-    @api.depends('l10n_do_edi_received_ids.state', 'amount_untaxed', 'line_ids.balance', 'state')
+    @api.depends('l10n_do_edi_received_ids.state', 'amount_untaxed', 'line_ids.balance', 'state', 'l10n_do_edi_state',
+                 'l10n_do_edi_is_self_issued', 'invoice_line_ids.tax_ids', 'invoice_line_ids.product_id')
     def _compute_l10n_do_edi_bill_warning(self):
         for move in self:
             received = move.sudo().l10n_do_edi_received_ids[:1]
@@ -163,6 +182,13 @@ class AccountMove(models.Model):
                     warnings.append(self.env._(
                         "The e-CF totals %(ecf)s and this bill %(bill)s before withholdings. Review its lines and taxes.",
                         ecf=move.currency_id.format(received.amount_total), bill=move.currency_id.format(total)))
+            if (
+                move.l10n_do_edi_is_self_issued and move.state != 'cancel' and move.l10n_do_edi_state not in ISSUED_STATES
+                and move._l10n_do_edi_get_lines_without_isr()
+            ):
+                warnings.append(self.env._(
+                    "Some services do not withhold income tax (ISR). Ask your accountant whether they should. "
+                    "Lines without a product count as services."))
             move.l10n_do_edi_bill_warning = '\n'.join(warnings)
 
     @api.depends('l10n_latam_document_type_id', 'journal_id', 'move_type', 'company_id')
@@ -193,15 +219,23 @@ class AccountMove(models.Model):
     # Numbering
     # -------------------------------------------------------------------------
 
+    @api.depends('l10n_do_edi_is_self_issued')
+    def _compute_l10n_latam_manual_document_number(self):
+        super()._compute_l10n_latam_manual_document_number()
+
+    def _is_manual_document_number(self):
+        return super()._is_manual_document_number() and not self.l10n_do_edi_is_self_issued
+
     def _get_last_sequence_domain(self, relaxed=False):
         # One sequence per company and document type, whatever the journal
         if not self._l10n_do_edi_has_encf():
             return super()._get_last_sequence_domain(relaxed)
         self.env['account.move'].flush_model(
-            ['name', 'company_id', 'move_type', 'l10n_latam_document_type_id', 'sequence_prefix', 'sequence_number'])
+            ['name', 'company_id', 'move_type', 'l10n_latam_document_type_id', 'sequence_prefix', 'sequence_number',
+             'l10n_do_edi_is_self_issued'])
         return SQL(
             "company_id = %s AND l10n_latam_document_type_id = %s"
-            " AND move_type IN ('out_invoice', 'out_refund') AND name ~ '^E[0-9]{2} [0-9]{10}$'",
+            " AND (move_type IN ('out_invoice', 'out_refund') OR l10n_do_edi_is_self_issued) AND name ~ '^E[0-9]{2} [0-9]{10}$'",
             self.company_id.id, self.l10n_latam_document_type_id.id,
         )
 
@@ -227,6 +261,9 @@ class AccountMove(models.Model):
         return format_string, {'seq': number - 1}
 
     def _post(self, soft=True):
+        if any(move.debit_origin_id.l10n_do_edi_is_self_issued for move in self):
+            raise UserError(self.env._(
+                "Debit notes of the purchases that you document yourself are not supported. Create another bill."))
         posted = super()._post(soft)
         for move in posted.filtered(lambda m: m._l10n_do_edi_has_encf()):
             number = move._l10n_do_edi_get_number()
@@ -275,12 +312,12 @@ class AccountMove(models.Model):
         self.ensure_one()
         if not self.l10n_do_edi_is_note:
             return self.browse()
-        return self.reversed_entry_id if self.move_type == 'out_refund' else self.debit_origin_id
+        return self.reversed_entry_id if self.is_refund() else self.debit_origin_id
 
     def _l10n_do_edi_is_late_credit_note(self):
         self.ensure_one()
         origin = self._l10n_do_edi_get_origin()
-        return self.move_type == 'out_refund' and (self.invoice_date - origin.invoice_date).days > 30
+        return self.is_refund() and (self.invoice_date - origin.invoice_date).days > 30
 
     def _l10n_do_edi_check_note(self):
         """Refuse, before its e-NCF is used, a note that the DGII would reject."""
@@ -289,6 +326,8 @@ class AccountMove(models.Model):
         if not origin:
             raise UserError(self.env._(
                 "A credit or debit note must correct an original invoice. Create it from that invoice."))
+        if origin.l10n_latam_document_type_id.code == '43':
+            raise UserError(self.env._("Credit notes of petty cash expenses (type 43) are not supported."))
         if origin.l10n_latam_document_type_id.code not in CORRECTED_TYPES[self.l10n_latam_document_type_id.code]:
             raise UserError(self.env._(
                 "A debit note can only correct an invoice, and a credit note an invoice or a debit note."))
@@ -312,19 +351,20 @@ class AccountMove(models.Model):
         if code == '3' and self.currency_id.is_zero(self.amount_total):
             raise UserError(self.env._("To correct the amounts, the total of the note cannot be zero."))
 
-        if self.move_type != 'out_refund':
+        if not self.is_refund():
             return
         origin.lock_for_update()  # two notes posted at once must see each other
         credited = sum(self.search([
             ('reversed_entry_id', '=', origin.id),
-            ('move_type', '=', 'out_refund'),
+            ('move_type', '=', self.move_type),
             ('state', '=', 'posted'),
         ]).mapped('amount_total'))
         if compare(credited, origin.amount_total) > 0:
             raise UserError(self.env._(
                 "The credit notes of %(name)s add up to %(credited)s and cannot exceed its total of %(total)s.",
                 name=origin.name, credited=credited, total=origin.amount_total))
-        if self._l10n_do_edi_is_late_credit_note() and not self.currency_id.is_zero(self.amount_tax):
+        has_itbis = any(line.balance for line in self.line_ids if line.tax_line_id.amount > 0)  # even if withheld
+        if self._l10n_do_edi_is_late_credit_note() and has_itbis:
             raise UserError(self.env._(
                 "%s was issued more than 30 days before this credit note, so the DGII does not allow refunding its "
                 "ITBIS. Ask your accountant how to correct it.", origin.name))
@@ -397,6 +437,18 @@ class AccountMove(models.Model):
             if document.summary_xml:
                 files.append((f'xml/{document.filename}', document.signed_xml.content))
         return self.env['l10n_do_edi.files']._create_zip(self.env._("simulation.zip"), files)
+
+    def _l10n_do_edi_get_lines_without_isr(self):
+        """Services of an unregistered supplier without income tax withheld."""
+        self.ensure_one()
+        isr_group = self.env['account.chart.template'].with_company(self.company_id).ref(
+            'tax_group_isr', raise_if_not_found=False)
+        if self.l10n_latam_document_type_id.code != '41':
+            return self.env['account.move.line']
+        return self.invoice_line_ids.filtered(lambda line: (
+            line.display_type == 'product'
+            and (not line.product_id or line.product_id.type == 'service')
+            and isr_group not in line.tax_ids.flatten_taxes_hierarchy().tax_group_id))
 
     def _is_draft_disabled(self):
         return super()._is_draft_disabled() or self.l10n_do_edi_state in ISSUED_STATES

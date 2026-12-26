@@ -9,3 +9,4 @@ from . import test_sending
 from . import test_receiving
 from . import test_delivery
 from . import test_test_set
+from . import test_self_issued
