@@ -8,9 +8,9 @@ class IrActionsReport(models.Model):
     def _pre_render_qweb_pdf(self, report_ref, res_ids=None, data=None):
         # A proforma does not pretend to be the invoice
         if res_ids and self._is_invoice_report(report_ref) and not (data or {}).get('proforma'):
-            unsigned = self.env['account.move'].browse(res_ids).filtered('l10n_do_edi_can_generate')
-            if unsigned:
+            blocked = self.env['account.move'].browse(res_ids).filtered(lambda move: not move._l10n_do_edi_is_deliverable())
+            if blocked:
                 raise UserError(self.env._(
-                    "The e-CF of %s must be signed before printing or sending it. Press \"Generate e-CF\" first.",
-                    ', '.join(unsigned.mapped('name'))))
+                    "The DGII must have accepted the e-CF of %s before printing or sending it.",
+                    ', '.join(blocked.mapped('name'))))
         return super()._pre_render_qweb_pdf(report_ref, res_ids=res_ids, data=data)

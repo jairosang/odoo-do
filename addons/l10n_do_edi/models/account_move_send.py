@@ -7,7 +7,7 @@ class AccountMoveSend(models.AbstractModel):
     @api.model
     def _get_move_constraints(self, move):
         constraints = super()._get_move_constraints(move)
-        if move.l10n_do_edi_can_generate:
+        if not move._l10n_do_edi_is_deliverable():
             constraints['l10n_do_edi_unsigned'] = self.env._(
-                "The e-CF must be signed before sending the invoice. Press \"Generate e-CF\" first.")
+                "The DGII must have accepted the e-CF before sending the invoice. See the e-CF tab.")
         return constraints

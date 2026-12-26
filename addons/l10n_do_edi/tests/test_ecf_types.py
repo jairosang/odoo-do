@@ -136,7 +136,7 @@ class TestNotes(EcfCase):
         super().setUpClass()
         cls._create_note_ranges()
         cls.origin = cls._invoice()
-        cls.origin.action_l10n_do_edi_generate()
+        cls.origin.action_l10n_do_edi_send()
 
     # ---- Credit notes ----
 
@@ -226,11 +226,11 @@ class TestNotes(EcfCase):
         second.invoice_line_ids.price_unit = 40.0
         second.action_post()
 
-    def test_original_is_required_and_signed(self):
+    def test_original_is_required_and_accepted(self):
         with self.assertRaisesRegex(UserError, 'original'), self.cr.savepoint():
             self._invoice(move_type='out_refund')
         unsigned = self._invoice()
-        with self.assertRaisesRegex(UserError, 'signed'), self.cr.savepoint():
+        with self.assertRaisesRegex(UserError, 'accepted'), self.cr.savepoint():
             self._credit_note(unsigned)
         with self.assertRaisesRegex(UserError, 'original'), self.cr.savepoint():
             self._invoice(l10n_latam_document_type_id=self.doc_33.id)

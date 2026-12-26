@@ -1,8 +1,11 @@
 import re
+from time import sleep
 
 from odoo import api, fields, models
 from odoo.exceptions import UserError
 from odoo.tools import SQL
+
+from .ecf_document import CONTINGENCY_PERIOD, ISSUED_STATES, STATES, VALID_STATES
 
 # Document types whose XML can be generated. The others are only numbered.
 SUPPORTED_TYPES = ('31', '32', '33', '34')
@@ -29,12 +32,16 @@ class AccountMove(models.Model):
     l10n_do_edi_encf = fields.Char("e-NCF", compute='_compute_l10n_do_edi_encf')
     l10n_do_edi_state = fields.Selection(
         string="e-CF Status",
-        selection=[('error', "Error"), ('signed', "Signed")],
+        selection=STATES,
         compute='_compute_l10n_do_edi_state',
         store=True,
     )
     l10n_do_edi_error = fields.Text(compute='_compute_l10n_do_edi_error')
-    l10n_do_edi_can_generate = fields.Boolean(compute='_compute_l10n_do_edi_can_generate')
+    l10n_do_edi_deadline = fields.Datetime(
+        "Contingency Deadline", compute='_compute_l10n_do_edi_error',
+        help="Last moment for the DGII to receive an e-CF delivered without connection")
+    l10n_do_edi_can_send = fields.Boolean(compute='_compute_l10n_do_edi_can_send')
+    l10n_do_edi_can_retry = fields.Boolean(compute='_compute_l10n_do_edi_can_send')
     l10n_do_edi_is_note = fields.Boolean(compute='_compute_l10n_do_edi_is_note')
     l10n_do_edi_modification_code = fields.Selection(
         string="Correction Type",
@@ -77,24 +84,35 @@ class AccountMove(models.Model):
             has_encf = move._l10n_do_edi_has_encf() and move._l10n_do_edi_get_number()
             move.l10n_do_edi_encf = move.name.replace(' ', '') if has_encf else False
 
+    def _l10n_do_edi_get_document(self):
+        """The last e-CF: there are no more attempts after an issued one."""
+        self.ensure_one()
+        return self.l10n_do_edi_document_ids.sorted('id')[-1:]
+
     @api.depends('l10n_do_edi_document_ids.state')
     def _compute_l10n_do_edi_state(self):
         for move in self:
-            states = move.l10n_do_edi_document_ids.mapped('state')
-            move.l10n_do_edi_state = 'signed' if 'signed' in states else 'error' if states else False
+            move.l10n_do_edi_state = move._l10n_do_edi_get_document().state
 
-    @api.depends('l10n_do_edi_state', 'l10n_do_edi_document_ids.error')
+    @api.depends('l10n_do_edi_document_ids.error', 'l10n_do_edi_document_ids.messages', 'l10n_do_edi_document_ids.state',
+                 'l10n_do_edi_document_ids.offline_since')
     def _compute_l10n_do_edi_error(self):
         for move in self:
-            last_document = move.l10n_do_edi_document_ids.sorted('id')[-1:]
-            move.l10n_do_edi_error = move.l10n_do_edi_state == 'error' and last_document.error
+            document = move._l10n_do_edi_get_document()
+            move.l10n_do_edi_error = document.error or document.messages
+            is_contingency = document.state == 'signed' and document.offline_since
+            move.l10n_do_edi_deadline = is_contingency and document.signed_on + CONTINGENCY_PERIOD
 
-    @api.depends('state', 'l10n_do_edi_state', 'l10n_do_edi_encf')
-    def _compute_l10n_do_edi_can_generate(self):
+    @api.depends('state', 'l10n_do_edi_state', 'l10n_do_edi_encf', 'l10n_do_edi_document_ids.next_try',
+                 'l10n_do_edi_document_ids.attempts', 'l10n_do_edi_document_ids.maybe_sent')
+    def _compute_l10n_do_edi_can_send(self):
         for move in self:
-            move.l10n_do_edi_can_generate = (
+            document = move._l10n_do_edi_get_document()
+            is_unattempted = bool(document) and document._is_unattempted()
+            move.l10n_do_edi_can_retry = document.state in ('signed', 'in_process') and not is_unattempted
+            move.l10n_do_edi_can_send = is_unattempted or (
                 move.state == 'posted'
-                and move.l10n_do_edi_state != 'signed'
+                and move.l10n_do_edi_state not in ISSUED_STATES
                 and bool(move.l10n_do_edi_encf)
                 and move.l10n_latam_document_type_id.code in SUPPORTED_TYPES
             )
@@ -108,7 +126,7 @@ class AccountMove(models.Model):
     @api.depends('l10n_do_edi_is_note', 'amount_total', 'reversed_entry_id', 'debit_origin_id')
     def _compute_l10n_do_edi_modification_code(self):
         # Kept in line with the total, until the signed file reports it
-        for move in self.filtered(lambda m: m.l10n_do_edi_state != 'signed'):
+        for move in self.filtered(lambda m: m.l10n_do_edi_state not in ISSUED_STATES):
             if not move.l10n_do_edi_is_note:
                 move.l10n_do_edi_modification_code = False
             elif move.l10n_latam_document_type_id.code == '33':
@@ -121,7 +139,7 @@ class AccountMove(models.Model):
     @api.depends('l10n_do_edi_state')
     def _compute_show_reset_to_draft_button(self):
         super()._compute_show_reset_to_draft_button()
-        self.filtered(lambda move: move.l10n_do_edi_state == 'signed').show_reset_to_draft_button = False
+        self.filtered(lambda move: move.l10n_do_edi_state in ISSUED_STATES).show_reset_to_draft_button = False
 
     # -------------------------------------------------------------------------
     # Numbering
@@ -143,10 +161,11 @@ class AccountMove(models.Model):
         if not self._l10n_do_edi_has_encf():
             return super()._get_next_sequence_format()
         number = int((self._get_last_sequence() or '0').split(' ')[-1]) + 1
+        prefix = self.l10n_latam_document_type_id.doc_code_prefix
         ranges = self.env['l10n_do_edi.ncf.range']._get_usable_ranges(
             self.company_id, self.l10n_latam_document_type_id, self.invoice_date or fields.Date.context_today(self))
         current_or_next = ranges.filtered(lambda r: r.last_number >= number)[:1]
-        format_string = self.l10n_latam_document_type_id.doc_code_prefix + ' {seq:010d}'
+        format_string = prefix + ' {seq:010d}'
         if current_or_next.first_number > number:
             number = current_or_next.first_number
         # Odoo caches the last number per journal, which would ignore the change to another range
@@ -171,6 +190,12 @@ class AccountMove(models.Model):
             if move.l10n_do_edi_is_note:
                 move._l10n_do_edi_check_note()
         return posted
+
+    @api.ondelete(at_uninstall=False)
+    def _unlink_except_l10n_do_edi_sent(self):
+        if any(document.state != 'error' for document in self.sudo().l10n_do_edi_document_ids):
+            raise UserError(self.env._(
+                "You cannot delete an invoice whose e-CF was signed. Cancel it instead, to keep the files."))
 
     # -------------------------------------------------------------------------
     # Credit and debit notes
@@ -198,8 +223,12 @@ class AccountMove(models.Model):
         if origin.l10n_latam_document_type_id.code not in CORRECTED_TYPES[self.l10n_latam_document_type_id.code]:
             raise UserError(self.env._(
                 "A debit note can only correct an invoice, and a credit note an invoice or a debit note."))
-        if origin.l10n_do_edi_state != 'signed':
-            raise UserError(self.env._("The e-CF of %s must be signed before correcting it.", origin.name))
+        if origin.l10n_do_edi_state not in VALID_STATES:
+            raise UserError(self.env._("The e-CF of %s must be accepted by the DGII before correcting it.", origin.name))
+        if origin.sudo()._l10n_do_edi_get_document()._get_environment() != self.company_id.l10n_do_edi_environment:
+            raise UserError(self.env._(
+                "The e-CF of %s was accepted in another environment of the DGII, so it cannot be corrected in this one.",
+                origin.name))
         if self.invoice_date < origin.invoice_date:
             raise UserError(self.env._("The note cannot be dated before the document it corrects."))
 
@@ -235,17 +264,37 @@ class AccountMove(models.Model):
     # e-CF
     # -------------------------------------------------------------------------
 
-    def action_l10n_do_edi_generate(self):
+    def action_l10n_do_edi_send(self):
+        """Generate the e-CF and send it to the DGII."""
         self.check_access('write')
         for move in self:
             move.lock_for_update()
-            if not move.l10n_do_edi_can_generate:
-                raise UserError(self.env._(
-                    "An e-CF can only be generated once, for a posted invoice of type %s.", ', '.join(SUPPORTED_TYPES)))
-            self.env['l10n_do_edi.document']._generate(move)
+            document = move.sudo()._l10n_do_edi_get_document()
+            # Odoo repeats the request after a conflict with another transaction, maybe with the e-CF already saved
+            if document.state not in ('signed', 'in_process'):
+                if not move.l10n_do_edi_can_send:
+                    raise UserError(self.env._(
+                        "An e-CF can only be sent once, for a posted invoice of type %s. If the DGII rejected it, reset "
+                        "the invoice to draft and correct it first.", ', '.join(SUPPORTED_TYPES)))
+                document = document._generate(move)
+                if document.state == 'error':
+                    continue
+                # Taken over by the background job if this process stops. Later than the request can last.
+                document._schedule(5)
+                document._commit()
+            move._l10n_do_edi_process(document)
+
+    def _l10n_do_edi_process(self, document, resend=False):
+        document._process(resend=resend)
+        # Usually validated in less than a second
+        for delay in (0.3, 0.7, 2):
+            if document.state != 'in_process' or document.error:
+                break
+            sleep(delay)
+            document._process()
 
     def _is_draft_disabled(self):
-        return super()._is_draft_disabled() or self.l10n_do_edi_state == 'signed'
+        return super()._is_draft_disabled() or self.l10n_do_edi_state in ISSUED_STATES
 
     # -------------------------------------------------------------------------
     # Printed invoice
@@ -253,11 +302,22 @@ class AccountMove(models.Model):
 
     def _get_name_invoice_report(self):
         self.ensure_one()
-        if self.l10n_do_edi_state == 'signed':
+        if self.state == 'posted' and self.l10n_do_edi_state in ISSUED_STATES:
             return 'l10n_do_edi.report_ecf_document'
         return super()._get_name_invoice_report()
 
     def _l10n_do_edi_get_print_values(self):
         self.ensure_one()
         # Customers print their invoices from the portal, without access to the e-CF documents
-        return self.sudo().l10n_do_edi_document_ids.filtered(lambda d: d.state == 'signed')._get_print_values()
+        return self.sudo()._l10n_do_edi_get_document()._get_print_values()
+
+    def _l10n_do_edi_is_deliverable(self):
+        """Whether the DGII allows giving the invoice to the customer: valid, or issued without connection."""
+        self.ensure_one()
+        return bool(
+            self.state != 'posted'
+            or not self.l10n_do_edi_encf
+            or self.l10n_latam_document_type_id.code not in SUPPORTED_TYPES
+            or self.l10n_do_edi_state in VALID_STATES
+            or (self.l10n_do_edi_state in ISSUED_STATES and self.sudo()._l10n_do_edi_get_document().offline_since)
+        )

@@ -1,15 +1,23 @@
 import functools
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from zoneinfo import ZoneInfo
 
 from lxml import etree
 
 from odoo import api, fields, models
-from odoo.exceptions import UserError
+from odoo.exceptions import LockError, UserError
 from odoo.tools import BinaryBytes, cleanup_xml_node, file_open
 
+from odoo.addons.l10n_do_edi.tools.dgii_client import (
+    LOOKUP_ENVIRONMENTS,
+    DgiiAccessDenied,
+    DgiiError,
+    DgiiNotSent,
+    DgiiRefused,
+    DgiiUnavailable,
+)
 from odoo.addons.l10n_do_edi.tools.printed_invoice import (
     SAMPLE_VALUES,
     get_print_values,
@@ -20,6 +28,8 @@ from odoo.addons.l10n_do_edi.tools.printed_invoice import (
 from odoo.addons.l10n_do_edi.tools.xml_signer import NS, sign_xml
 
 from .ncf_range import TYPES_WITHOUT_EXPIRY
+from .res_company import ENVIRONMENTS
+
 
 DGII_TIMEZONE = ZoneInfo('America/Santo_Domingo')
 MAX_LINES = 1000
@@ -34,6 +44,23 @@ ITBIS_TYPES = {
     'tax_group_itbis_0': (0.0, 4),
 }
 EXEMPT = 4
+
+STATES = [
+    ('error', "Error"),
+    ('signed', "Pending"),
+    ('in_process', "In Process"),
+    ('accepted', "Accepted"),
+    ('conditional', "Accepted with Remarks"),
+    ('rejected', "Rejected"),
+]
+VALID_STATES = ('accepted', 'conditional')
+# Of the documents that count as issued. An invoice has at most one, and cannot be changed.
+ISSUED_STATES = ('signed', 'in_process', *VALID_STATES)
+# Without connection, e-CFs can be delivered if the DGII receives them within this time
+CONTINGENCY_PERIOD = timedelta(hours=72)
+CONTINGENCY_WARNING = timedelta(hours=48)
+# Minutes between attempts, the last one being repeated
+RETRY_DELAYS = (1, 1, 2, 5, 10, 30, 60)
 
 
 @functools.lru_cache(maxsize=None)
@@ -84,11 +111,13 @@ class L10nDoEdiDocument(models.Model):
     company_id = fields.Many2one(related='move_id.company_id', store=True)
     encf = fields.Char("e-NCF", required=True, readonly=True)
     state = fields.Selection(
-        selection=[('error', "Error"), ('signed', "Signed")],
+        selection=STATES,
         required=True,
         readonly=True,
+        help="Pending: signed, but the DGII has not confirmed that it received it",
     )
-    error = fields.Text(readonly=True)
+    error = fields.Text(readonly=True, help="Why it could not be generated, sent or checked in the last attempt")
+    messages = fields.Text("Remarks of the DGII", readonly=True)
     signed_xml = fields.Binary("Signed XML", attachment=True, readonly=True)
     filename = fields.Char(readonly=True)
     summary_xml = fields.Binary(
@@ -96,14 +125,29 @@ class L10nDoEdiDocument(models.Model):
         help="Sent to the DGII instead of the e-CF, for consumer invoices under RD$250,000")
     summary_filename = fields.Char(readonly=True)
     signed_on = fields.Datetime(readonly=True)
-    environment = fields.Char(readonly=True, help="Environment of the DGII when signing, part of the QR code")
+    environment = fields.Selection(selection=ENVIRONMENTS, readonly=True, help="Environment of the DGII when signing, part of the QR code")
     line_itbis = fields.Json(readonly=True, help="ITBIS of each line, printed on the invoice but not part of the XML")
     security_code = fields.Char(readonly=True, help="First 6 characters of the signature, shown on the printed invoice")
 
+    track_id = fields.Char("Tracking Number", readonly=True, help="Given by the DGII when it receives an e-CF")
+    received_on = fields.Datetime(readonly=True)
+    number_burned = fields.Boolean(readonly=True, help="Rejected by the DGII, which does not allow using its number again")
+    # A request may be lost, or only its answer. Set before sending, to look for the document before sending it again.
+    maybe_sent = fields.Boolean(readonly=True)
+    attempts = fields.Integer(readonly=True)
+    next_try = fields.Datetime(readonly=True, index='btree_not_null', help="When Odoo will contact the DGII again")
+    offline_since = fields.Datetime(readonly=True, help="First failed connection, while there is no answer")
+    deadline_warned = fields.Boolean(readonly=True)
+
     _unique_signed = models.UniqueIndex(
-        "(move_id) WHERE state = 'signed'",
+        "(move_id) WHERE state NOT IN ('error', 'rejected')",
         "This invoice already has a signed e-CF.",
     )
+
+    def _is_unattempted(self):
+        """Whether it was only signed: Odoo neither tried to send it nor is going to."""
+        self.ensure_one()
+        return self.state == 'signed' and not (self.maybe_sent or self.attempts or self.next_try)
 
     @api.model
     def _generate(self, move):
@@ -113,6 +157,7 @@ class L10nDoEdiDocument(models.Model):
             values.update(self._get_signed_values(move), state='signed')
         except UserError as error:
             values.update(state='error', error=str(error))
+        self.flush_model(['state'])  # the index must know that the previous e-CF was rejected
         return self.sudo().create(values)
 
     @api.model
@@ -176,12 +221,163 @@ class L10nDoEdiDocument(models.Model):
             ))
 
     # -------------------------------------------------------------------------
+    # Sending
+    # -------------------------------------------------------------------------
+
+    def _process(self, client=None, resend=False):
+        """Take the document as far as possible: send it, or ask for its result.
+
+        Its progress is committed, since what the DGII received cannot be rolled back.
+
+        :param client: DgiiClient to share a session between several documents
+        :param resend: send it again even if it cannot be known whether the DGII already received it
+        :return: whether the DGII could be reached
+        """
+        self.ensure_one()
+        try:
+            client = client or self.company_id._l10n_do_edi_get_client(self._get_environment())
+            if self.state == 'signed':
+                self._send(client, resend)
+            if self.state == 'in_process':
+                self._update_result(client)
+        except LockError:
+            raise
+        except DgiiUnavailable as error:
+            self.offline_since = self.offline_since or fields.Datetime.now()
+            self._postpone(self.env._("The DGII could not be reached (%s).", error))
+            return False
+        except DgiiAccessDenied as error:
+            self._postpone(self.env._(
+                "The DGII did not authorize the certificate (%s). It must be a tax-procedure certificate, "
+                "and its holder a delegate of the company.",
+                error))
+        except DgiiError as error:
+            self._postpone(self.env._("The DGII gave an unexpected answer: %s", error))
+        except UserError as error:
+            self._postpone(str(error))
+        return True
+
+    def _send(self, client, resend):
+        rnc = self.filename.removesuffix(f'{self.encf}.xml')
+        client.ensure_login()
+        if self.maybe_sent:
+            if self.summary_xml:
+                result = client.find_summary(rnc, self.encf, self.security_code)
+                if result.state != 'not_found':
+                    return self._set_result(result)
+            elif client.environment in LOOKUP_ENVIRONMENTS:
+                # The same number may have been rejected before, with another file
+                known = self.search([('company_id', '=', self.company_id.id), ('encf', '=', self.encf)]).mapped('track_id')
+                track_ids = [track_id for track_id in client.find_track_ids(rnc, self.encf) if track_id not in known]
+                if track_ids:
+                    return self._set_received(track_ids[-1])
+            elif not resend:
+                self.write({'next_try': False, 'error': self.env._(
+                    "The connection failed while sending, and this environment of the DGII does not tell whether the "
+                    "e-CF arrived. Check it in the website of the DGII, or press \"Retry Now\" to send it again.")})
+                return None
+
+        self.maybe_sent = True
+        self._commit()
+        if self.state != 'signed':  # processed by someone else in between
+            return None
+        try:
+            if self.summary_xml:
+                return self._set_result(client.send_summary(self.filename, self.summary_xml.content))
+            return self._set_received(client.send(self.filename, self.signed_xml.content))
+        except (DgiiNotSent, DgiiAccessDenied):
+            self.maybe_sent = False
+            raise
+        except DgiiRefused as error:
+            self._end_contingency()
+            self.write({
+                'state': 'error', 'maybe_sent': False, 'next_try': False,
+                'error': self.env._("The DGII did not receive the e-CF: %s", error),
+            })
+
+    def _end_contingency(self):
+        if self.offline_since:
+            self.offline_since = False
+            self.move_id._detach_attachments()  # the PDF with the contingency notice
+            self.move_id.invalidate_recordset(['invoice_pdf_report_id', 'invoice_pdf_report_file'])
+
+    def _set_received(self, track_id):
+        self._end_contingency()
+        self.write({
+            'state': 'in_process',
+            'track_id': track_id,
+            'received_on': fields.Datetime.now(),
+            'error': False,
+            'attempts': 0,
+        })
+        self._schedule(RETRY_DELAYS[0])
+        self._commit()
+
+    def _update_result(self, client):
+        result = client.get_result(self.track_id)
+        if result.state == 'not_found' and self.received_on < fields.Datetime.now() - timedelta(hours=1):
+            self.state = 'signed'  # it will be looked for by its number before sending it again
+            self._postpone(self.env._("The DGII lost track of the e-CF. It will be sent again."))
+        elif result.state in ('not_found', 'in_process'):
+            self._end_contingency()
+            self._postpone(False)
+        else:
+            self._set_result(result)
+
+    def _set_result(self, result):
+        if result.state == 'in_process':  # not expected for summaries
+            raise DgiiError(result.state)
+        self._end_contingency()
+        self.write({
+            'state': result.state,
+            'messages': '\n'.join(result.messages) or False,
+            'number_burned': result.number_burned,
+            'received_on': self.received_on or fields.Datetime.now(),
+            'error': False,
+            'next_try': False,
+        })
+        if result.state == 'rejected' and self.env.context.get('cron_id'):
+            self._notify_user(self.env._("e-CF rejected by the DGII"), self.messages)
+
+    def _postpone(self, error):
+        """Try again later, waiting longer each time."""
+        self.write({'error': error, 'attempts': self.attempts + 1})
+        self._schedule(RETRY_DELAYS[min(self.attempts, len(RETRY_DELAYS)) - 1])
+        if (
+            self.state == 'signed'
+            and not self.deadline_warned
+            and fields.Datetime.now() > self.signed_on + CONTINGENCY_WARNING
+        ):
+            self.deadline_warned = True
+            self._notify_user(
+                self.env._("e-CF not received by the DGII"),
+                self.env._("The DGII must receive it within 72 hours of its signature. %s", error))
+
+    def _schedule(self, minutes):
+        self.next_try = fields.Datetime.now() + timedelta(minutes=minutes)
+
+    def _notify_user(self, summary, note):
+        user = self.move_id.invoice_user_id or self.create_uid
+        self.move_id.activity_schedule(
+            'mail.mail_activity_data_warning', user_id=user.id, summary=summary, note=note or '')
+
+    def _commit(self):
+        if self.env['account.move']._can_commit():
+            self.env.cr.commit()
+            self._lock()
+
+    def _lock(self):
+        """Prevent others from processing the document, and read what they did before."""
+        self.lock_for_update()
+        self.invalidate_recordset()
+
+    # -------------------------------------------------------------------------
     # Printed invoice
     # -------------------------------------------------------------------------
 
     def _get_environment(self):
-        # Documents signed by the first versions of this module did not store it
-        return self.environment or self.company_id.l10n_do_edi_environment
+        # The first versions of this module did not store it. An old test must never reach production.
+        return self.environment or 'testecf'
 
     def _get_qr_url(self):
         self.ensure_one()
@@ -195,6 +391,7 @@ class L10nDoEdiDocument(models.Model):
             'qr_image': get_qr_image(self._get_qr_url()),
             'security_code': self.security_code,
             'is_test': self._get_environment() == 'testecf',
+            'is_contingency': bool(self.offline_since),
         }
 
     @api.model
@@ -208,6 +405,7 @@ class L10nDoEdiDocument(models.Model):
             'issuer_address': self._get_address(company.partner_id) or '',
             'qr_image': get_qr_image(f'https://ecf.dgii.gov.do/{environment}/consultatimbre'),
             'is_test': environment == 'testecf',
+            'is_contingency': False,
         }
 
     # -------------------------------------------------------------------------

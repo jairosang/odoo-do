@@ -189,20 +189,20 @@ class TestEcf(EcfCase):
         self.certificate.scope = 'general'
         move = self._invoice()
         self._assert_error(move, 'certificate')
-        self.assertTrue(move.l10n_do_edi_can_generate)
+        self.assertTrue(move.l10n_do_edi_can_send)
         self.certificate.scope = 'dgii'
         self._generate(move)
-        self.assertEqual(move.l10n_do_edi_state, 'signed')
-        self.assertEqual(move.l10n_do_edi_document_ids.sorted('id').mapped('state'), ['error', 'signed'])
+        self.assertEqual(move.l10n_do_edi_state, 'accepted')
+        self.assertEqual(move.l10n_do_edi_document_ids.sorted('id').mapped('state'), ['error', 'accepted'])
 
     def test_signed_invoice_is_locked(self):
         move = self._invoice()
         self.assertTrue(move.show_reset_to_draft_button)
         self._generate(move)
         self.assertFalse(move.show_reset_to_draft_button)
-        self.assertFalse(move.l10n_do_edi_can_generate)
+        self.assertFalse(move.l10n_do_edi_can_send)
         with self.assertRaises(UserError):
-            move.action_l10n_do_edi_generate()
+            move.action_l10n_do_edi_send()
         with self.assertRaises(UserError):
             move.button_draft()
         with self.assertRaises(UserError):
@@ -222,5 +222,5 @@ class TestEcf(EcfCase):
             'group_ids': [(6, 0, self.env.ref('account.group_account_invoice').ids)],
         })
         move = self._invoice()
-        move.with_user(user).action_l10n_do_edi_generate()
-        self.assertEqual(move.with_user(user).l10n_do_edi_state, 'signed', move.l10n_do_edi_document_ids.error)
+        move.with_user(user).action_l10n_do_edi_send()
+        self.assertEqual(move.with_user(user).l10n_do_edi_state, 'accepted', move.l10n_do_edi_document_ids.error)

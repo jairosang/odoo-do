@@ -31,7 +31,7 @@ class BaseDocumentLayout(models.TransientModel):
             move = self._get_accessible_preview_move()
             res['ecf'] = (
                 move._l10n_do_edi_get_print_values()
-                if move.l10n_do_edi_state == 'signed'
+                if move and move._get_name_invoice_report() == 'l10n_do_edi.report_ecf_document'
                 else self.env['l10n_do_edi.document']._get_sample_print_values(self.company_id)
             )
         return res

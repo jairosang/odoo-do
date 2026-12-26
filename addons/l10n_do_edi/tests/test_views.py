@@ -26,30 +26,30 @@ class TestViews(L10nDoEdiCommon, HttpCase):
 
     def _button_is_visible(self, move):
         with Form(move, view='account.view_move_form') as form:
-            return form.l10n_do_edi_can_generate
+            return form.l10n_do_edi_can_send
 
     def test_invoice_form(self):
         move = self._invoice(post=False).with_user(self.user)
         arch = etree.fromstring(move.get_view(self.env.ref('account.view_move_form').id, 'form')['arch'])
-        self.assertTrue(arch.xpath("//button[@name='action_l10n_do_edi_generate']"))
+        self.assertTrue(arch.xpath("//button[@name='action_l10n_do_edi_send']"))
         self.assertTrue(arch.xpath("//page[@id='l10n_do_edi_tab']"))
 
         self.assertFalse(self._button_is_visible(move))
         move.action_post()
         self.assertTrue(self._button_is_visible(move))
-        move.action_l10n_do_edi_generate()
+        move.action_l10n_do_edi_send()
         with Form(move, view='account.view_move_form') as form:
             self.assertIn('certificate', form.l10n_do_edi_error)
         self._create_certificate()
-        move.action_l10n_do_edi_generate()
+        move.action_l10n_do_edi_send()
         with Form(move, view='account.view_move_form') as form:
             self.assertFalse(form.l10n_do_edi_error)
-            self.assertFalse(form.l10n_do_edi_can_generate)
+            self.assertFalse(form.l10n_do_edi_can_send)
 
     def test_download(self):
         self._create_certificate()
         move = self._invoice()
-        move.action_l10n_do_edi_generate()
+        move.action_l10n_do_edi_send()
         document = move.l10n_do_edi_document_ids
         self.authenticate('facturador', 'facturador')
         response = self.url_open(

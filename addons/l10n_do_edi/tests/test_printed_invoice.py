@@ -169,13 +169,13 @@ class TestPrintedInvoice(EcfCase):
 
     # ---- Printing and sending ----
 
-    def test_unsigned_invoice_is_not_printed_nor_sent(self):
+    def test_invoice_is_not_printed_nor_sent_before_being_accepted(self):
         move = self._invoice()
         reports = self.env['ir.actions.report']
         for report in ('account.account_invoices', 'account.account_invoices_without_payment'):
-            with self.assertRaisesRegex(UserError, 'signed'):
+            with self.assertRaisesRegex(UserError, 'accepted'):
                 reports._render_qweb_pdf(report, move.ids)
-        with self.assertRaisesRegex(UserError, 'signed'):
+        with self.assertRaisesRegex(UserError, 'accepted'):
             move.action_send_and_print()
         self._generate(move)
         reports._render_qweb_pdf('account.account_invoices', move.ids)

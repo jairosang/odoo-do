@@ -1,6 +1,6 @@
 {
     'name': 'Dominican Republic - Electronic Invoicing (e-CF)',
-    'summary': 'Generate and sign DGII electronic fiscal documents (e-CF)',
+    'summary': 'Generate, sign and send electronic fiscal documents (e-CF) to the DGII',
     'countries': ['do'],
     'version': '1.0',
     'category': 'Accounting/Localizations/EDI',

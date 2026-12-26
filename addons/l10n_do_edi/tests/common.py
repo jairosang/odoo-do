@@ -1,5 +1,6 @@
 import json
 from datetime import datetime, timedelta, timezone
+from unittest.mock import patch
 
 import requests
 from cryptography import x509
@@ -63,6 +64,7 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
     def setUpClass(cls):
         super().setUpClass()
         cls.dgii.reset()
+        cls.startClassPatcher(patch('odoo.addons.l10n_do_edi.models.account_move.sleep'))
         cls.company = cls.company_data['company']
         cls.company.write({
             'name': 'Mi Compañía & Asociados SRL',
@@ -170,7 +172,7 @@ class L10nDoEdiCommon(AccountTestInvoicingCommon):
 
 
 class EcfCase(L10nDoEdiCommon):
-    """With a certificate, to generate and read signed files."""
+    """With a certificate, to generate, send and read signed files."""
 
     @classmethod
     def setUpClass(cls):
@@ -181,16 +183,16 @@ class EcfCase(L10nDoEdiCommon):
         return move.l10n_do_edi_document_ids.sorted('id')[-1:]
 
     def _generate(self, move):
-        """Generation validates against the official XSD, so a signed state implies a valid file."""
-        move.action_l10n_do_edi_generate()
+        """Generation validates against the official XSD, so an accepted state implies a valid file."""
+        move.action_l10n_do_edi_send()
         document = self._last_document(move)
-        self.assertEqual(document.state, 'signed', document.error)
+        self.assertEqual(document.state, 'accepted', document.error)
         content = document.signed_xml.content
         self.assertTrue(verify_xml(content))
         return etree.fromstring(content)
 
     def _assert_error(self, move, message):
-        move.action_l10n_do_edi_generate()
+        move.action_l10n_do_edi_send()
         self.assertEqual(move.l10n_do_edi_state, 'error')
         self.assertFalse(self._last_document(move).signed_xml)
         self.assertRegex(self._last_document(move).error, message)
